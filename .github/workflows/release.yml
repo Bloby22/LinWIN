@@ -6,6 +6,14 @@ on:
     tags:
       - "v*"
 
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0)"
+        required: true
+        default: "1.0"
+        type: string
+
 permissions:
   contents: write
 
@@ -30,8 +38,14 @@ jobs:
 
       # Extract application version from Git tag.
       - name: Set release version
+        env:
+          MANUAL_VERSION: ${{ inputs.version }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            VERSION="$MANUAL_VERSION"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
 
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
             echo "Invalid release version: $VERSION"
@@ -99,7 +113,7 @@ jobs:
           Architecture: ${APP_ARCH}
           Maintainer: Michal <michal@bloby.fun>
           Depends: bash (>= 4.4), parted, dosfstools, wimtools, rsync, util-linux, mount
-          Homepage: https://github.com/Bloby22/usb-win-linux
+          Homepage: https://github.com/Bloby22/LinWIN
           Description: Windows installation USB creator for Linux
            Linwin is a multilingual command-line utility for creating
            Windows installation USB media using GPT and FAT32.
@@ -165,8 +179,9 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: Linwin ${{ github.ref_name }}
+          tag_name: v${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Linwin v${{ env.APP_VERSION }}
           draft: true
           prerelease: false
           generate_release_notes: true
