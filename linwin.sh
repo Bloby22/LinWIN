@@ -358,7 +358,7 @@ discover_usb() {
 
     USB_LIST=()
 
-    while read -r device size transport removable type; do
+    while read -r device _size transport removable type; do
         [[ "$type" == "disk" ]] || continue
 
         [[ "$transport" == "usb" || "$removable" == "1" ]] || continue
