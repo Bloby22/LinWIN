@@ -240,47 +240,41 @@ check_dependencies() {
     done
 }
 
-# Resolve the physical device containing the root filesystem.
-get_system_disk() {
-    local root_source
-
-    root_source="$(findmnt -nro SOURCE /)"
-
-    [[ -n "$root_source" ]] || return 1
-
-    lsblk -s -nrpo NAME "$root_source" 2>/dev/null | tail -n 1
-}
-
-# Reject disks with mounted filesystems.
-has_mounted_children() {
-    local mountpoint
-
-    while IFS= read -r mountpoint; do
-        [[ -z "$mountpoint" ]] || return 0
-    done < <(lsblk -nrpo MOUNTPOINT "$1")
-
-    return 1
-}
-
-# Validate a removable USB disk before allowing destructive operations.
+# Reject uncertain root ancestry and active or complex target devices.
 is_safe_target() {
-    local disk="$1"
-    local system_disk
-
+    local disk="$1" root_source ancestors inventory node kind mounts
     [[ -b "$disk" ]] || return 1
-    [[ "$(lsblk -dnro TYPE "$disk")" == "disk" ]] || return 1
-    [[ "$(lsblk -dnro RO "$disk")" == "0" ]] || return 1
-
-    system_disk="$(get_system_disk || true)"
-
-    if [[ -n "$system_disk" ]]; then
-        [[ "$(readlink -f "$disk")" != "$(readlink -f "$system_disk")" ]] || return 1
-    fi
-
-    [[ "$(lsblk -dnro TRAN "$disk")" == "usb" ||
-       "$(lsblk -dnro RM "$disk")" == "1" ]] || return 1
-
-    ! has_mounted_children "$disk"
+    [[ "$(lsblk -dnro TYPE "$disk")" == disk ]] || return 1
+    [[ "$(lsblk -dnro RO "$disk")" == 0 ]] || return 1
+    [[ "$(lsblk -dnro TRAN "$disk")" == usb ]] || return 1
+    root_source="$(findmnt -nro SOURCE /)" || return 1
+    [[ -b "$root_source" ]] || return 1
+    ancestors="$(lsblk -snrpo NAME,TYPE "$root_source")" || return 1
+    [[ -n "$ancestors" ]] || return 1
+    local physical=0
+    while read -r node kind; do
+        [[ -b "$node" ]] || return 1
+        [[ "$(readlink -f "$node")" != "$(readlink -f "$disk")" ]] || return 1
+        if [[ "$kind" == disk ]]; then physical=1; fi
+    done <<< "$ancestors"
+    (( physical == 1 )) || return 1
+    inventory="$(lsblk -nrpo NAME,TYPE "$disk")" || return 1
+    [[ -n "$inventory" ]] || return 1
+    while read -r node kind; do
+        [[ "$kind" == disk || "$kind" == part ]] || return 1
+        [[ -b "$node" ]] || return 1
+        mounts="$(lsblk -dnro MOUNTPOINTS "$node")" || return 1
+        [[ -z "$mounts" ]] || return 1
+        local sys holders
+        sys="$(lsblk -dnro KNAME "$node")" || return 1
+        [[ -d "/sys/class/block/$sys/holders" ]] || return 1
+        holders="$(find "/sys/class/block/$sys/holders" -mindepth 1 -maxdepth 1 -print)" || return 1
+        [[ -z "$holders" ]] || return 1
+        local fs
+        fs="$(lsblk -dnro FSTYPE "$node")" || return 1
+        case "$fs" in swap|LVM2_member|linux_raid_member|crypto_LUKS|zfs_member|bcache) return 1 ;; esac
+    done <<< "$inventory"
+    return 0
 }
 
 # Ask the user to select an ISO image.
@@ -450,10 +444,6 @@ prepare_usb() {
 mount_devices() {
     printf '%b%s%b\n' "$GREEN" "${T[STEP2]}" "$NC"
 
-    MNT_ISO="$(mktemp -d /tmp/linwin_iso.XXXXXX)"
-    MNT_USB="$(mktemp -d /tmp/linwin_usb.XXXXXX)"
-
-    mount -o loop,ro "$ISO_PATH" "$MNT_ISO"
     mount "$PART_DEV" "$MNT_USB"
 }
 
@@ -544,6 +534,11 @@ main() {
 
     trap cleanup EXIT
 
+    mount -o loop,ro,nosuid,nodev,noexec "$ISO_PATH" "$MNT_ISO"
+    [[ -f "$MNT_ISO/sources/install.wim" || -f "$MNT_ISO/sources/install.esd" ]] || die "${T[MISSING]}"
+    if [[ -f "$MNT_ISO/sources/install.esd" ]] && (( $(stat -c%s "$MNT_ISO/sources/install.esd") > 4000000000 )); then
+        die "${T[ESD_LARGE]}"
+    fi
     prepare_usb
     mount_devices
     copy_installation
