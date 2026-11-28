@@ -1,0 +1,11 @@
+use strict;
+use warnings;
+use Test::More;
+use File::Temp qw(tempfile);
+use LinWIN::ISO qw(inspect_iso);
+my ($fh, $path) = tempfile(UNLINK=>1);
+print {$fh} 'fixture';
+close $fh;
+is(inspect_iso($path)->{bytes}, 7, 'file size');
+is(inspect_iso($path)->{content_verified}, 0, 'not content validation');
+done_testing;
