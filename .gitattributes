@@ -1,20 +1,20 @@
 # Normalize text files
 * text=auto
 
-# Bash
-*.sh text eol=lf linguist-language=Shell
+# Bash / Shell
+*.sh text eol=lf linguist-language=Shell linguist-detectable=true
 
 # Perl
-*.pl text eol=lf linguist-language=Perl
-*.pm text eol=lf linguist-language=Perl
-*.t text eol=lf linguist-language=Perl
+*.pl text eol=lf linguist-language=Perl linguist-detectable=true
+*.pm text eol=lf linguist-language=Perl linguist-detectable=true
+*.t text eol=lf linguist-language=Perl linguist-detectable=true
 
 # YAML
 *.yml text eol=lf linguist-language=YAML linguist-detectable=true
 *.yaml text eol=lf linguist-language=YAML linguist-detectable=true
 
 # Makefile
-Makefile text eol=lf linguist-detectable=true
+Makefile text eol=lf linguist-language=Makefile linguist-detectable=true
 
 # Documentation
 *.md text eol=lf linguist-documentation=true
