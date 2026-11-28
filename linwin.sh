@@ -8,13 +8,13 @@
 #
 # License: MIT
 # Copyright (c) 2026 Michal
-# Version: 1.3.0
+# Version: 1.3.1
 #
 
 set -Eeuo pipefail
 
 readonly APP_NAME="Linwin"
-readonly APP_VERSION="1.3.0"
+readonly APP_VERSION="1.3.1"
 
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
@@ -248,7 +248,7 @@ is_safe_target() {
     [[ "$(lsblk -dnro RO "$disk")" == 0 ]] || return 1
     [[ "$(lsblk -dnro TRAN "$disk")" == usb ]] || return 1
     root_source="$(findmnt -nro SOURCE /)" || return 1
-    [[ -b "$root_source" ]] || return 1
+    [[ -b "$root_source" ]] || { printf 'Cannot verify root block device: %s\n' "$root_source" >&2; return 1; }
     ancestors="$(lsblk -snrpo NAME,TYPE "$root_source")" || return 1
     [[ -n "$ancestors" ]] || return 1
     local physical=0
@@ -264,12 +264,12 @@ is_safe_target() {
         [[ "$kind" == disk || "$kind" == part ]] || return 1
         [[ -b "$node" ]] || return 1
         mounts="$(lsblk -dnro MOUNTPOINTS "$node")" || return 1
-        [[ -z "$mounts" ]] || return 1
+        [[ -z "$mounts" ]] || { printf 'Mounted or active device: %s\n' "$node" >&2; return 1; }
         local sys holders
         sys="$(lsblk -dnro KNAME "$node")" || return 1
         [[ -d "/sys/class/block/$sys/holders" ]] || return 1
         holders="$(find "/sys/class/block/$sys/holders" -mindepth 1 -maxdepth 1 -print)" || return 1
-        [[ -z "$holders" ]] || return 1
+        [[ -z "$holders" ]] || { printf 'Active block device holders: %s\n' "$node" >&2; return 1; }
         local fs
         fs="$(lsblk -dnro FSTYPE "$node")" || return 1
         case "$fs" in swap|LVM2_member|linux_raid_member|crypto_LUKS|zfs_member|bcache) return 1 ;; esac
@@ -356,7 +356,13 @@ discover_usb() {
 
     while IFS= read -r device; do
         [[ -n "$device" ]] || continue
-        is_safe_target "$device" || continue
+        [[ "$(lsblk -dnro TRAN "$device")" == usb ]] || continue
+        if ! is_safe_target "$device"; then
+            printf 'USB rejected: %s\n' "$device" >&2
+            lsblk -o NAME,TYPE,RO,FSTYPE,MOUNTPOINTS "$device" >&2
+            printf 'Root source: %s\n' "$(findmnt -nro SOURCE /)" >&2
+            continue
+        fi
         USB_LIST+=("$device")
     done <<< "$devices"
 }
