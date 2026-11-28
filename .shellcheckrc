@@ -1,0 +1,6 @@
+# LinWIN ShellCheck configuration
+# Author: https://github.com/Bloby22/
+# License: MIT
+
+shell=bash
+external-sources=false
