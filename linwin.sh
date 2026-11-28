@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 #
 # Linwin - Windows Installation USB Creator
