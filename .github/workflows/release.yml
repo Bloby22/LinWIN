@@ -34,7 +34,7 @@ jobs:
     steps:
       # Download repository source files.
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Extract application version from Git tag.
       - name: Set release version
