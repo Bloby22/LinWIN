@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.0)"
+        description: "Release version (e.g. 1.3.0)"
         required: true
-        default: "1.0"
+        default: "1.3.0"
         type: string
 
 permissions:
@@ -100,6 +100,9 @@ jobs:
           install -m 755 linwin.sh \
             build/deb/usr/bin/linwin
 
+          mkdir -p build/deb/usr/share/linwin
+          cp -a lib scripts build/deb/usr/share/linwin/
+
           install -m 644 README.md \
             build/deb/usr/share/doc/linwin/README.md
 
@@ -116,7 +119,7 @@ jobs:
           Priority: optional
           Architecture: ${APP_ARCH}
           Maintainer: Michal <michal@bloby.fun>
-          Depends: bash (>= 4.4), parted, dosfstools, wimtools, rsync, util-linux, mount
+          Depends: perl, bash (>= 4.4), parted, dosfstools, wimtools, rsync, util-linux, mount
           Homepage: https://github.com/Bloby22/LinWIN
           Description: Windows installation USB creator for Linux
            Linwin is a multilingual command-line utility for creating
@@ -144,6 +147,7 @@ jobs:
         run: |
           DIST="build/linwin-${APP_VERSION}"
 
+          cp -a lib scripts "$DIST/"
           install -m 755 linwin.sh "$DIST/linwin.sh"
           install -m 644 README.md "$DIST/README.md"
           install -m 644 LICENSE "$DIST/LICENSE"
@@ -187,7 +191,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Linwin v${{ env.APP_VERSION }}
           draft: true
-          prerelease: false
+          prerelease: true
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
