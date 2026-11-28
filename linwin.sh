@@ -354,21 +354,17 @@ select_iso() {
 
 # Discover removable USB devices.
 discover_usb() {
-    local device size transport removable type
+    local device devices
 
     USB_LIST=()
 
-    while read -r device _size transport removable type; do
-        [[ "$type" == "disk" ]] || continue
+    devices="$(lsblk -dnpo NAME)" || die "${T[NO_USB]}"
 
-        [[ "$transport" == "usb" || "$removable" == "1" ]] || continue
-
+    while IFS= read -r device; do
+        [[ -n "$device" ]] || continue
         is_safe_target "$device" || continue
-
         USB_LIST+=("$device")
-    done < <(
-        lsblk -dnpo NAME,SIZE,TRAN,RM,TYPE
-    )
+    done <<< "$devices"
 }
 
 # Display device details and obtain explicit destructive confirmation.
