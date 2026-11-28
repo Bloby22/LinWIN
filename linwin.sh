@@ -8,13 +8,13 @@
 #
 # License: MIT
 # Copyright (c) 2026 Michal
-# Version: 1.0
+# Version: 1.3.0
 #
 
 set -Eeuo pipefail
 
 readonly APP_NAME="Linwin"
-readonly APP_VERSION="1.0"
+readonly APP_VERSION="1.3.0"
 
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
@@ -550,4 +550,16 @@ main() {
     printf '\n%b%s%b\n' "$GREEN$BOLD" "${T[DONE]}" "$NC"
 }
 
+# Read-only diagnostics are available without root privileges.
+case "${1:-}" in
+    --version) printf '%s\n' "$APP_VERSION"; exit 0 ;;
+    --diagnostics)
+        [[ $# -eq 1 ]] || exit 2
+        helper_dir="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+        if [[ "$helper_dir" == /usr/bin ]]; then
+            helper_dir=/usr/share/linwin
+        fi
+        exec perl "$helper_dir/scripts/diagnostics.pl"
+        ;;
+esac
 main "$@"
