@@ -41,6 +41,7 @@ jobs:
           sudo apt-get install -y \
             bash \
             shellcheck \
+            perl \
             dpkg-dev \
             fakeroot \
             tar \
@@ -60,6 +61,9 @@ jobs:
       # Perform static code analysis.
       - name: Run ShellCheck
         run: shellcheck --severity=warning linwin.sh
+
+      - name: Run Perl unit tests
+        run: prove -Ilib/perl tests/perl/*.t
 
       # Create build directories.
       - name: Prepare build environment
