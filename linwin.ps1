@@ -31,9 +31,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw 'Run PowerShell as Administrator.'
 }
 
-# ---------------------------------------------------------------------------
-# Lokalizace
-# ---------------------------------------------------------------------------
+# Localization
 $languages = @{
     CZ = @{
         TITLE        = '[◆] Tvorba instalačního USB Windows'
@@ -137,9 +135,7 @@ $languages = @{
     }
 }
 
-# ---------------------------------------------------------------------------
-# Výběr jazyka
-# ---------------------------------------------------------------------------
+# Language selection
 Write-Host '◆ Linwin v1.3.1' -ForegroundColor Cyan
 Write-Host '1) Čeština (CZ)  2) English (EN)  3) Polski (PL)  4) Deutsch (DE)  5) Slovenčina (SK)'
 
@@ -156,9 +152,7 @@ Write-Host $t.TITLE
 $mountedHere = $false
 $iso = $null
 
-# ---------------------------------------------------------------------------
-# Pomocné funkce
-# ---------------------------------------------------------------------------
+# Helper functions
 function Test-Target($disk) {
     return (
         $null -ne $disk -and
@@ -172,11 +166,9 @@ function Test-Target($disk) {
     )
 }
 
-# ---------------------------------------------------------------------------
-# Hlavní logika
-# ---------------------------------------------------------------------------
+# Main logic
 try {
-    # --- ISO ---------------------------------------------------------------
+    # ISO
     $iso = Get-Item -LiteralPath ((Read-Host $t.NO_ISO).Trim('"'))
 
     if ($iso.PSIsContainer -or
@@ -226,7 +218,7 @@ try {
 
     $required = ($files | Measure-Object Length -Sum).Sum + 256MB
 
-    # --- Výběr USB disku ---------------------------------------------------
+    # USB disk selection
     $disks = @(Get-Disk | Where-Object {
         (Test-Target $_) -and
         $_.Number -ne $sourcePartition.DiskNumber -and
@@ -250,7 +242,7 @@ try {
     }
     $selected = $selected[0]
 
-    # --- Kontrola cílového svazku -----------------------------------------
+    # Target volume checks
     # Conservative Windows backend: use an existing FAT32 USB volume.
     # Never repartition or erase a physical disk automatically.
     $parts = @(Get-Partition -DiskNumber $number | Where-Object DriveLetter)
@@ -273,14 +265,14 @@ try {
         throw 'USB must be empty. No existing files will be overwritten.'
     }
 
-    # --- Potvrzení ---------------------------------------------------------
+    # Confirmation
     Write-Host "$target $($selected.FriendlyName) $($selected.SerialNumber)" -ForegroundColor Yellow
 
     if ((Read-Host 'Type COPY to write installation files to this USB') -cne 'COPY') {
         throw $t.CANCEL
     }
 
-    # --- Re-validace těsně před zápisem -----------------------------------
+    # Re-validate right before writing
     $current     = Get-Disk -Number $number
     $currentPart = Get-Partition -DriveLetter $volume.DriveLetter
 
@@ -290,7 +282,7 @@ try {
         throw $t.UNSAFE
     }
 
-    # --- Kopírování --------------------------------------------------------
+    # Copying
     Write-Host $t.STEP3
     & robocopy.exe $source $target /E /R:1 /W:1 /XF install.wim install.esd
     if ($LASTEXITCODE -ge 8) {
