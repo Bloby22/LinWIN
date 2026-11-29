@@ -10,11 +10,22 @@
 # Copyright (c) 2026 Michal
 # Version: 1.3.1
 #
+# Usage: sudo ./linwin.sh [--sha256 HASH]
+#   --sha256 HASH   Abort unless the ISO has exactly this SHA-256.
+#   LINWIN_MAX_GIB  Largest USB disk offered as a target (default 128).
+#
 
 set -Eeuo pipefail
 
+# Trusted PATH (prevents running look-alike tools) and private file modes.
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+umask 077
+
 readonly APP_NAME="Linwin"
 readonly APP_VERSION="1.3.1"
+readonly LOG_FILE="/var/log/linwin.log"
+readonly MIN_DISK_BYTES=$((8 * 1024 * 1024 * 1024))
+readonly MARGIN_BYTES=$((272 * 1024 * 1024))
 
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
@@ -25,9 +36,15 @@ readonly NC='\033[0m'
 
 LANG_CODE="EN"
 ISO_PATH=""
+ISO_BYTES=0
+EXPECTED_SHA256=""
 TARGET_DEV=""
+TARGET_ID=""
+PART_DEV=""
 MNT_ISO=""
 MNT_USB=""
+MAX_DISK_BYTES=0
+USB_LIST=()
 
 declare -A T
 
@@ -198,10 +215,53 @@ load_language() {
     esac
 }
 
+# Append a line to the root-only audit log (who, which ISO, which disk, result).
+log() {
+    [[ "$EUID" -eq 0 ]] || return 0
+    printf '%s [%s] %s\n' "$(date -u +%FT%TZ)" "${SUDO_USER:-root}" "$1" \
+        >>"$LOG_FILE" 2>/dev/null || true
+}
+
 # Display a fatal error and stop execution.
 die() {
+    log "ERROR: $1"
     printf '%b%s%b\n' "$RED" "$1" "$NC" >&2
     exit 1
+}
+
+# Print usage information and stop.
+usage() {
+    printf 'Usage: sudo %s [--sha256 HASH]\n' "$0" >&2
+    exit 2
+}
+
+# Parse command line options.
+parse_args() {
+    while (( $# > 0 )); do
+        case "$1" in
+            --sha256)
+                (( $# >= 2 )) || usage
+                EXPECTED_SHA256="${2,,}"
+                shift 2
+                ;;
+            --sha256=*)
+                EXPECTED_SHA256="${1#*=}"
+                EXPECTED_SHA256="${EXPECTED_SHA256,,}"
+                shift
+                ;;
+            *)
+                usage
+                ;;
+        esac
+    done
+
+    if [[ -n "$EXPECTED_SHA256" && ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+        die "--sha256 must be a 64 character hexadecimal value."
+    fi
+
+    local max_gib="${LINWIN_MAX_GIB:-128}"
+    [[ "$max_gib" =~ ^[0-9]+$ ]] || die "LINWIN_MAX_GIB must be a whole number."
+    MAX_DISK_BYTES=$((max_gib * 1024 * 1024 * 1024))
 }
 
 # Clean up temporary mount points on normal exit or failure.
@@ -221,6 +281,7 @@ cleanup() {
     fi
 
     if (( status != 0 )); then
+        log "Finished with status $status"
         printf '%b%s%b\n' "$RED" "${T[FAILED]:-Operation failed.}" "$NC" >&2
     fi
 
@@ -233,7 +294,7 @@ check_dependencies() {
 
     for cmd in parted mkfs.vfat wimlib-imagex rsync wipefs \
         lsblk findmnt mount umount stat awk sed sort du \
-        getent readlink realpath; do
+        getent readlink realpath sha256sum cmp find mktemp cut date; do
 
         command -v "$cmd" >/dev/null 2>&1 ||
             die "${T[DEPS]}: $cmd. ${T[INSTALL]}"
@@ -275,6 +336,11 @@ is_safe_target() {
         case "$fs" in swap|LVM2_member|linux_raid_member|crypto_LUKS|zfs_member|bcache) return 1 ;; esac
     done <<< "$inventory"
     return 0
+}
+
+# Identity of a disk (size, serial, WWN, model) used to detect a device swap.
+disk_fingerprint() {
+    lsblk -dnbro SIZE,SERIAL,WWN,MODEL "$1"
 }
 
 # Ask the user to select an ISO image.
@@ -344,11 +410,33 @@ select_iso() {
 
     [[ -f "$ISO_PATH" && -r "$ISO_PATH" ]] ||
         die "${T[BAD_ISO]}"
+
+    ISO_BYTES="$(stat -c%s -- "$ISO_PATH")"
 }
 
-# Discover removable USB devices.
+# Show the ISO SHA-256 and compare it with --sha256 when it was given.
+verify_iso_hash() {
+    local actual
+
+    printf '%s\n' "Computing SHA-256 of the ISO..."
+    actual="$(sha256sum -- "$ISO_PATH" | awk '{print $1}')"
+
+    printf 'ISO SHA-256: %s\n' "$actual"
+    log "ISO $ISO_PATH sha256=$actual"
+
+    if [[ -n "$EXPECTED_SHA256" ]]; then
+        [[ "$actual" == "$EXPECTED_SHA256" ]] ||
+            die "ISO SHA-256 does not match --sha256."
+        printf '%b%s%b\n' "$GREEN" "ISO hash matches the expected value." "$NC"
+    else
+        printf '%b%s%b\n' "$YELLOW" \
+            "No --sha256 given. Compare this hash with the one published by the ISO provider." "$NC"
+    fi
+}
+
+# Discover removable USB devices that are safe and large enough.
 discover_usb() {
-    local device devices
+    local device devices size
 
     USB_LIST=()
 
@@ -357,12 +445,26 @@ discover_usb() {
     while IFS= read -r device; do
         [[ -n "$device" ]] || continue
         [[ "$(lsblk -dnro TRAN "$device")" == usb ]] || continue
+
+        size="$(lsblk -dnbo SIZE "$device")" || continue
+
+        if (( size < MIN_DISK_BYTES || size < ISO_BYTES + MARGIN_BYTES )); then
+            printf 'USB rejected (too small for this ISO): %s\n' "$device" >&2
+            continue
+        fi
+
+        if (( size > MAX_DISK_BYTES )); then
+            printf 'USB rejected (larger than LINWIN_MAX_GIB, probably a data disk): %s\n' "$device" >&2
+            continue
+        fi
+
         if ! is_safe_target "$device"; then
             printf 'USB rejected: %s\n' "$device" >&2
             lsblk -o NAME,TYPE,RO,FSTYPE,MOUNTPOINTS "$device" >&2
             printf 'Root source: %s\n' "$(findmnt -nro SOURCE /)" >&2
             continue
         fi
+
         USB_LIST+=("$device")
     done <<< "$devices"
 }
@@ -371,6 +473,9 @@ discover_usb() {
 select_usb() {
     local i
     local device
+    local choice
+    local confirmation
+    local expected
 
     discover_usb
 
@@ -386,8 +491,6 @@ select_usb() {
         lsblk -dn -o SIZE,MODEL,SERIAL,TRAN,RM "$device"
     done
 
-    local choice
-
     read -r -p "> " choice
 
     [[ "$choice" =~ ^[0-9]+$ ]] &&
@@ -395,6 +498,7 @@ select_usb() {
         die "${T[CHOOSE]}"
 
     TARGET_DEV="${USB_LIST[$((choice - 1))]}"
+    TARGET_ID="$(disk_fingerprint "$TARGET_DEV")"
 
     printf '\n%b%s %s%b\n' \
         "$YELLOW$BOLD" \
@@ -402,23 +506,34 @@ select_usb() {
         "$TARGET_DEV" \
         "$NC"
 
-    lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,RM "$TARGET_DEV"
+    lsblk -o NAME,SIZE,FSTYPE,LABEL,MODEL,SERIAL,TRAN,RM "$TARGET_DEV"
 
-    read -r -p "${T[CONFIRM]} '${T[CONFIRM_WORD]}': " confirmation
+    # The device name is part of the phrase, so it cannot be confirmed blindly.
+    expected="${T[CONFIRM_WORD]} ${TARGET_DEV##*/}"
 
-    [[ "$confirmation" == "${T[CONFIRM_WORD]}" ]] ||
+    read -r -p "${T[CONFIRM]} '$expected': " confirmation
+
+    [[ "$confirmation" == "$expected" ]] ||
         die "${T[CANCEL]}"
 
     is_safe_target "$TARGET_DEV" || die "${T[UNSAFE]}"
+
+    log "Target $TARGET_DEV confirmed: $TARGET_ID"
 }
 
 # Create the partition table and FAT32 filesystem.
 prepare_usb() {
     local partition
+    local i
+    local -a partitions
 
     printf '%b%s%b\n' "$GREEN" "${T[STEP1]}" "$NC"
 
+    # Last check before the destructive step: same safety rules, same physical disk.
     is_safe_target "$TARGET_DEV" || die "${T[UNSAFE]}"
+    [[ "$(disk_fingerprint "$TARGET_DEV")" == "$TARGET_ID" ]] || die "${T[UNSAFE]}"
+
+    log "Wiping $TARGET_DEV"
 
     wipefs -a "$TARGET_DEV" >/dev/null
 
@@ -437,7 +552,18 @@ prepare_usb() {
         udevadm settle || true
     fi
 
-    partition="$(lsblk -lnpo NAME "$TARGET_DEV" | sed -n '2p')"
+    # Wait for exactly one partition node to appear.
+    partition=""
+    for i in {1..20}; do
+        mapfile -t partitions < <(
+            lsblk -lnpo NAME,TYPE "$TARGET_DEV" | awk '$2 == "part" { print $1 }'
+        )
+        if (( ${#partitions[@]} == 1 )) && [[ -b "${partitions[0]}" ]]; then
+            partition="${partitions[0]}"
+            break
+        fi
+        sleep 0.5
+    done
 
     [[ -b "$partition" ]] || die "Unable to locate the USB partition."
 
@@ -446,11 +572,37 @@ prepare_usb() {
     PART_DEV="$partition"
 }
 
-# Mount the ISO and the prepared USB partition.
+# Validate the mounted ISO before anything is written to the USB.
+validate_iso() {
+    local wim="$MNT_ISO/sources/install.wim"
+    local esd="$MNT_ISO/sources/install.esd"
+
+    [[ -f "$wim" || -f "$esd" ]] ||
+        die "${T[MISSING]}"
+
+    if [[ -f "$esd" ]] &&
+       (( $(stat -c%s "$esd") > 4000000000 )); then
+        die "${T[ESD_LARGE]}"
+    fi
+
+    [[ -d "$MNT_ISO/efi/boot" ]] ||
+        die "ISO has no UEFI boot directory."
+
+    if [[ -n "$(find "$MNT_ISO" -type l -print -quit)" ]]; then
+        die "ISO contains symbolic links."
+    fi
+
+    if [[ -n "$(find "$MNT_ISO" -type f -size +4000000000c \
+            ! -path "$wim" -print -quit)" ]]; then
+        die "ISO contains unsupported large files."
+    fi
+}
+
+# Mount the prepared USB partition.
 mount_devices() {
     printf '%b%s%b\n' "$GREEN" "${T[STEP2]}" "$NC"
 
-    mount "$PART_DEV" "$MNT_USB"
+    mount -t vfat -o nosuid,nodev,noexec "$PART_DEV" "$MNT_USB"
 }
 
 # Copy installation files and handle large Windows images.
@@ -496,9 +648,58 @@ copy_installation() {
     fi
 }
 
+# Read everything back from the USB and compare it with the ISO.
+verify_copy() {
+    local wim="$MNT_ISO/sources/install.wim"
+    local esd="$MNT_ISO/sources/install.esd"
+    local usb_sources="$MNT_USB/sources"
+    local differences
+
+    printf '%b%s%b\n' "$GREEN" "[↻] Verifying copied files..." "$NC"
+
+    # Remount read-only and drop caches so the data comes from the device itself.
+    sync
+    umount "$MNT_USB"
+    { printf 3 >/proc/sys/vm/drop_caches; } 2>/dev/null || true
+    mount -t vfat -o ro,nosuid,nodev,noexec "$PART_DEV" "$MNT_USB"
+
+    differences="$(rsync -rnc --itemize-changes \
+        --exclude='/sources/install.wim' \
+        --exclude='/sources/install.esd' \
+        "$MNT_ISO/" "$MNT_USB/")"
+
+    if [[ -n "$differences" ]]; then
+        printf '%s\n' "$differences" >&2
+        die "Verification failed: copied files differ from the ISO."
+    fi
+
+    if [[ -f "$wim" ]]; then
+        if [[ -f "$usb_sources/install.swm" ]]; then
+            wimlib-imagex verify "$usb_sources/install.swm" \
+                --ref="$usb_sources/install*.swm" >/dev/null ||
+                die "Verification failed: split install image is damaged."
+        else
+            cmp -s -- "$wim" "$usb_sources/install.wim" ||
+                die "Verification failed: install.wim differs from the ISO."
+        fi
+    else
+        cmp -s -- "$esd" "$usb_sources/install.esd" ||
+            die "Verification failed: install.esd differs from the ISO."
+    fi
+
+    log "Verification passed"
+}
+
 # Main application entry point.
 main() {
     [[ "$EUID" -eq 0 ]] || die "Run this script as root using sudo."
+
+    # A destructive tool must never be driven by a pipe or an automated script.
+    [[ -t 0 ]] || die "An interactive terminal is required."
+
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
     clear
 
@@ -526,10 +727,13 @@ main() {
     load_language
     check_dependencies
 
+    log "Linwin $APP_VERSION started"
+
     printf '\n%b%s%b\n' "$CYAN" "${T[TITLE]}" "$NC"
     printf '%s\n' "${T[SEARCH_ISO]}"
 
     select_iso
+    verify_iso_hash
 
     printf '\n%b%s%b\n' "$CYAN" "${T[SEARCH_USB]}" "$NC"
 
@@ -538,20 +742,20 @@ main() {
     MNT_ISO="$(mktemp -d /tmp/linwin_iso.XXXXXX)"
     MNT_USB="$(mktemp -d /tmp/linwin_usb.XXXXXX)"
 
-    trap cleanup EXIT
+    # Only mount the image as ISO 9660 or UDF to limit the kernel attack surface.
+    mount -t udf,iso9660 -o loop,ro,nosuid,nodev,noexec "$ISO_PATH" "$MNT_ISO"
 
-    mount -o loop,ro,nosuid,nodev,noexec "$ISO_PATH" "$MNT_ISO"
-    [[ -f "$MNT_ISO/sources/install.wim" || -f "$MNT_ISO/sources/install.esd" ]] || die "${T[MISSING]}"
-    if [[ -f "$MNT_ISO/sources/install.esd" ]] && (( $(stat -c%s "$MNT_ISO/sources/install.esd") > 4000000000 )); then
-        die "${T[ESD_LARGE]}"
-    fi
+    validate_iso
     prepare_usb
     mount_devices
     copy_installation
+    verify_copy
 
     printf '\n%b%s%b\n' "$YELLOW" "${T[SYNC]}" "$NC"
 
     sync
+
+    log "Completed successfully on $TARGET_DEV"
 
     printf '\n%b%s%b\n' "$GREEN$BOLD" "${T[DONE]}" "$NC"
 }
@@ -568,4 +772,6 @@ case "${1:-}" in
         exec perl "$helper_dir/scripts/diagnostics.pl"
         ;;
 esac
-main "$@"
+
+parse_args "$@"
+main
