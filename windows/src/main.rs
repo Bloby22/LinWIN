@@ -88,12 +88,24 @@ fn ask(prompt: &str) -> io::Result<String> {
     print!("{prompt} ");
     io::stdout().flush()?;
     let mut s = String::new();
-    io::stdin().read_line(&mut s)?;
+    if io::stdin().read_line(&mut s)? == 0 {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Input closed"));
+    }
     Ok(s.trim().to_owned())
 }
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
+}
+
+fn drive_root(input: &str) -> Option<String> {
+    let value = input.trim().trim_matches('"').trim_end_matches(['\\', '/']);
+    let letter = value.strip_suffix(':').unwrap_or(value);
+    if letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic() {
+        Some(format!("{}:\\", letter.to_ascii_uppercase()))
+    } else {
+        None
+    }
 }
 
 fn volume(root: &str) -> Option<u32> {
@@ -169,9 +181,47 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let l = ask(">")?.parse::<usize>().unwrap_or(2);
     let t = &TEXT[if (1..=5).contains(&l) { l - 1 } else { 1 }];
     println!("{}", t[0]);
-    // Use Windows Explorer to mount the ISO first; no PowerShell dependency.
-    let src = PathBuf::from(ask("Mounted Windows ISO drive (e.g. D:\\):")?);
-    let src = fs::canonicalize(src)?;
+    // Detect mounted Windows installation media before asking for a source.
+    let mut sources = Vec::new();
+    for c in b'A'..=b'Z' {
+        let root = format!("{}:\\", c as char);
+        let w = wide(&root);
+        if unsafe { GetDriveTypeW(w.as_ptr()) } == 5 {
+            let p = PathBuf::from(root);
+            if p.join("efi/boot").is_dir()
+                && (p.join("sources/install.wim").is_file()
+                    || p.join("sources/install.esd").is_file())
+            {
+                sources.push(p);
+            }
+        }
+    }
+    let src = if sources.len() == 1 {
+        println!("[→] ISO: {}", sources[0].display());
+        fs::canonicalize(&sources[0])?
+    } else {
+        loop {
+            for p in &sources {
+                println!("[→] ISO: {}", p.display());
+            }
+            let input = ask("Mounted Windows ISO drive (e.g. D:\\), Q = cancel:")?;
+            if input.eq_ignore_ascii_case("q") {
+                return Err(t[4].into());
+            }
+            if let Some(root) = drive_root(&input) {
+                let p = PathBuf::from(root);
+                if p.join("efi/boot").is_dir()
+                    && (p.join("sources/install.wim").is_file()
+                        || p.join("sources/install.esd").is_file())
+                {
+                    if let Ok(p) = fs::canonicalize(p) {
+                        break p;
+                    }
+                }
+            }
+            println!("[!] Invalid mounted ISO drive.");
+        }
+    };
     let wim = src.join("sources/install.wim");
     let esd = src.join("sources/install.esd");
     if !src.join("efi/boot").is_dir() || (!wim.is_file() && !esd.is_file()) {
@@ -180,30 +230,49 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if esd.is_file() && esd.metadata()?.len() >= 4 * 1024 * 1024 * 1024 {
         return Err("ESD exceeds FAT32 limit".into());
     }
-    let mut disks = Vec::new();
-    for c in b'A'..=b'Z' {
-        let root = format!("{}:\\", c as char);
-        if let Some(id) = volume(&root) {
-            if fs::canonicalize(&root).ok().as_ref() != Some(&src)
-                && empty(Path::new(&root)).unwrap_or(false)
-            {
-                println!("{}: {}", disks.len() + 1, root);
-                disks.push((root, id));
+    let (root, id) = loop {
+        let mut disks = Vec::new();
+        for c in b'A'..=b'Z' {
+            let root = format!("{}:\\", c as char);
+            if let Some(id) = volume(&root) {
+                if fs::canonicalize(&root).ok().as_ref() != Some(&src)
+                    && empty(Path::new(&root)).unwrap_or(false)
+                {
+                    println!("{}: {}", disks.len() + 1, root);
+                    disks.push((root, id));
+                }
             }
         }
-    }
-    if disks.is_empty() {
-        return Err(t[3].into());
-    }
-    let choice = ask(t[2])?.parse::<usize>()?;
-    let (root, id) = disks
-        .get(choice.checked_sub(1).ok_or("Invalid choice")?)
-        .ok_or("Invalid choice")?;
+        if disks.is_empty() {
+            println!("{}", t[3]);
+            println!("[!] USB must be removable, empty and FAT32.");
+        }
+        println!("{}", t[2]);
+        let input = ask("1 / E: / E:\\ / R = refresh / Q = cancel:")?;
+        if input.eq_ignore_ascii_case("q") {
+            return Err(t[4].into());
+        }
+        if input.eq_ignore_ascii_case("r") {
+            continue;
+        }
+        let selected = if let Ok(n) = input.parse::<usize>() {
+            n.checked_sub(1).and_then(|i| disks.get(i))
+        } else if let Some(root) = drive_root(&input) {
+            disks.iter().find(|(candidate, _)| candidate == &root)
+        } else {
+            None
+        };
+        if let Some((root, id)) = selected {
+            break (root.clone(), *id);
+        }
+        println!("{}", t[5]);
+    };
+    let root = &root;
     println!("[!] {root}");
     if ask("Type COPY to confirm:")? != "COPY" {
         return Err(t[4].into());
     }
-    if volume(root) != Some(*id) || !empty(Path::new(root))? {
+    if volume(root) != Some(id) || !empty(Path::new(root))? {
         return Err(t[5].into());
     }
     let dst = Path::new(root);
