@@ -22,8 +22,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows:
+    name: Build Windows executable
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate and build PowerShell executable
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'linwin.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+          Install-Module -Name ps2exe -Scope CurrentUser -Force -Repository PSGallery
+          Import-Module ps2exe
+          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
+          Invoke-PS2EXE -inputFile linwin.ps1 -outputFile artifacts/linwin.exe -requireAdmin -x64 -title 'Linwin' -description 'Windows Installation USB Creator'
+          if (-not (Test-Path artifacts/linwin.exe)) { throw 'EXE build failed' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linwin-windows-exe
+          path: artifacts/linwin.exe
+          if-no-files-found: error
+
   release:
     name: Build and Publish Linwin
+    needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -162,11 +190,20 @@ jobs:
       - name: Validate TAR.GZ package
         run: tar -tzf artifacts/*.tar.gz
 
+      - name: Download Windows executable
+        uses: actions/download-artifact@v8
+        with:
+          name: linwin-windows-exe
+          path: artifacts/
+
+      - name: Name Windows executable
+        run: mv artifacts/linwin.exe "artifacts/linwin-${APP_VERSION}.exe"
+
       # Generate SHA-256 checksums.
       - name: Generate checksums
         run: |
           cd artifacts
-          sha256sum *.deb *.tar.gz > SHA256SUMS
+          sha256sum *.deb *.tar.gz *.exe > SHA256SUMS
 
       # Verify package integrity.
       - name: Verify checksums
@@ -197,6 +234,7 @@ jobs:
           files: |
             artifacts/*.deb
             artifacts/*.tar.gz
+            artifacts/*.exe
             artifacts/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -213,6 +251,7 @@ jobs:
             echo "- ShellCheck: Passed"
             echo "- DEB package: Built"
             echo "- TAR.GZ package: Built"
+            echo "- Windows EXE (x64): Built"
             echo "- SHA-256 checksums: Verified"
             echo "- Release: Draft"
             echo ""
