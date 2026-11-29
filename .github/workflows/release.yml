@@ -30,19 +30,18 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - name: Validate and build PowerShell executable
-        shell: powershell
+      - name: Build native Rust executable
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tokens = $null
-          $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'linwin.ps1'), [ref]$tokens, [ref]$errors)
-          if ($errors.Count) { throw ($errors | Out-String) }
-          Install-Module -Name ps2exe -Scope CurrentUser -Force -Repository PSGallery
-          Import-Module ps2exe
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust target setup failed' }
+          cargo build --manifest-path windows/Cargo.toml --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
           New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Invoke-PS2EXE -inputFile linwin.ps1 -outputFile artifacts/linwin.exe -requireAdmin -x64 -title 'Linwin' -description 'Windows Installation USB Creator'
-          if (-not (Test-Path artifacts/linwin.exe)) { throw 'EXE build failed' }
+          Copy-Item windows/target/x86_64-pc-windows-msvc/release/linwin.exe artifacts/linwin.exe
+          & ./artifacts/linwin.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'EXE smoke test failed' }
       - uses: actions/upload-artifact@v7
         with:
           name: linwin-windows-exe
