@@ -1,4 +1,4 @@
-# Linwin - Windows Installation USB Creator
+﻿# Linwin - Windows Installation USB Creator
 # License: MIT
 # Windows backend, version 1.3.1
 #Requires -Version 5.1
@@ -11,24 +11,24 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run PowerShell as Administrator.' }
 $languages = @{
     CZ = @{
-        TITLE = 'Tvorba instalacniho USB Windows'
+        TITLE = 'Tvorba instalačního USB Windows'
         NO_ISO = 'Zadej cestu k ISO souboru:'
-        SELECT_USB = 'Vyber cilovy USB disk:'
-        NO_USB = 'Nebylo nalezeno bezpecne USB zarizeni.'
-        WARNING = 'VAROVANI: VSECHNA DATA BUDOU SMAZANA:'
-        CONFIRM = 'Pro potvrzeni napis PRESNE'
+        SELECT_USB = 'Vyber cílový USB disk:'
+        NO_USB = 'Nebylo nalezeno bezpečné USB zařízení.'
+        WARNING = 'VAROVÁNÍ: VŠECHNA DATA BUDOU SMAZÁNA:'
+        CONFIRM = 'Pro potvrzení napiš PŘESNĚ'
         CONFIRM_WORD = 'SMAZAT'
-        CANCEL = 'Operace zrusena.'
-        UNSAFE = 'Disk neni bezpecny cil. Operace zastavena.'
-        STEP1 = 'Vytvarim GPT a FAT32...'
-        STEP3 = 'Kopiruji instalacni soubory...'
-        SPLIT = 'Rozdeluji velky install.wim...'
-        DONE = 'Hotovo! USB je pripravene pro UEFI.'
+        CANCEL = 'Operace zrušena.'
+        UNSAFE = 'Disk není bezpečný cíl. Operace zastavena.'
+        STEP1 = 'Vytvářím GPT a FAT32...'
+        STEP3 = 'Kopíruji instalační soubory...'
+        SPLIT = 'Rozděluji velký install.wim...'
+        DONE = 'Hotovo! USB je připravené pro UEFI.'
         FAILED = 'Operace selhala.'
-        CHOOSE = 'Neplatna volba.'
-        BAD_ISO = 'ISO soubor neexistuje nebo neni citelny.'
+        CHOOSE = 'Neplatná volba.'
+        BAD_ISO = 'ISO soubor neexistuje nebo není čitelný.'
         MISSING = 'ISO neobsahuje install.wim ani install.esd.'
-        ESD_LARGE = 'install.esd je prilis velky pro FAT32.'
+        ESD_LARGE = 'install.esd je příliš velký pro FAT32.'
     }
     SK = @{
         TITLE = 'Vytvorenie instalacneho USB Windows'
@@ -112,7 +112,7 @@ $languages = @{
     }
 }
 Write-Host '=== Linwin v1.3.1 ===' -ForegroundColor Cyan
-Write-Host "1) CZ  2) EN  3) PL  4) DE  5) SK"
+Write-Host "1) Čeština (CZ)  2) English (EN)  3) Polski (PL)  4) Deutsch (DE)  5) Slovenčina (SK)"
 $lang = switch (Read-Host '>') { '1' {'CZ'} '3' {'PL'} '4' {'DE'} '5' {'SK'} default {'EN'} }
 $t = $languages[$lang]
 Write-Host $t.TITLE
