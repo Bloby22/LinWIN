@@ -7,7 +7,7 @@ use crossterm::{
 };
 use ratatui::{
     backend::CrosstermBackend,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
@@ -36,7 +36,7 @@ impl Operation {
     }
     fn description(self) -> &'static str {
         match self {
-            Self::Devices => "View USB devices with the original backend's read-only diagnostics.",
+            Self::Devices => "View the operating system's read-only disk inventory.",
             Self::Doctor => "Check OS, executable paths and backend availability.",
             Self::IsoInfo => "Read ISO metadata and calculate its SHA-256 without mounting or writing.",
             Self::Create => "Show instructions for the existing verified media creation workflow.",
@@ -76,7 +76,7 @@ impl App {
             Operation::Doctor => doctor(),
             Operation::IsoInfo => "Run: linwin-tui --iso-info <path-to-iso>\nThis computes the local SHA-256 and reports file size.".into(),
             Operation::Create => "The v2 TUI does not write disks. Use the existing Linux or Windows backend directly after inspecting its safety requirements. Creation is never launched automatically.".into(),
-            Operation::Upgrade => "Automatic self-update is not implemented yet.\nFor source checkouts, review upstream changes and use git pull only after saving local changes. Never download and execute unverified scripts.".into(),
+            Operation::Upgrade => "Source checkout commands (run from repository root):\nbash scripts/upgrade.sh --check\nbash scripts/upgrade.sh --upgrade\nbash scripts/upgrade.sh --backups\nbash scripts/upgrade.sh --rollback BRANCH\nPackaged binary updates are not supported yet.".into(),
         };
     }
 }
@@ -125,7 +125,7 @@ fn iso_info(path: &str) -> Result<String, String> {
         return Err("ISO path must reference a regular file".into());
     }
     let mut sha = Sha256::new();
-    let mut buf = [0u8; 1024 * 1024];
+    let mut buf = vec![0u8; 1024 * 1024];
     loop {
         let count = file.read(&mut buf).map_err(|e| e.to_string())?;
         if count == 0 { break; }
@@ -150,8 +150,16 @@ fn draw(frame: &mut ratatui::Frame, app: &App) {
     let panes = Layout::default().direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(45), Constraint::Percentage(55)]).split(columns[1]);
     let list_items: Vec<ListItem> = ACTIONS.iter().enumerate().map(|(i, item)| {
-        let pixels = ICONS[i].iter().map(|row| row.trim()).collect::<Vec<_>>().join("/");
-        ListItem::new(format!(" {:<19} {}", item.title(), pixels))
+        let lines: Vec<Line> = ICONS[i].iter().enumerate().map(|(y, row)| {
+            let mut spans = vec![Span::raw(" ")];
+            for pixel in row.chars() {
+                let color = if pixel == '#' { ACCENT } else { BG };
+                spans.push(Span::styled("  ", Style::default().bg(color)));
+            }
+            if y == 2 { spans.push(Span::raw(format!("  {}", item.title()))); }
+            Line::from(spans)
+        }).collect();
+        ListItem::new(lines)
     }).collect();
     let mut state = ListState::default().with_selected(Some(app.selected));
     frame.render_stateful_widget(
