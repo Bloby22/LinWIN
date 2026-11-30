@@ -8,7 +8,7 @@
 #
 # License: MIT
 # Copyright (c) 2026 Michal
-# Version: 1.3.1
+# Version: 1.5.0
 #
 # Usage: sudo ./linwin.sh [--sha256 HASH]
 #   --sha256 HASH   Abort unless the ISO has exactly this SHA-256.
@@ -22,7 +22,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 umask 077
 
 readonly APP_NAME="Linwin"
-readonly APP_VERSION="1.3.1"
+readonly APP_VERSION="1.5.0"
 readonly LOG_FILE="/var/log/linwin.log"
 readonly MIN_DISK_BYTES=$((8 * 1024 * 1024 * 1024))
 readonly MARGIN_BYTES=$((272 * 1024 * 1024))
