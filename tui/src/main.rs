@@ -120,18 +120,26 @@ fn run_diagnostics() -> String {
 fn iso_digest(path: &str) -> Result<(u64, String), String> {
     use sha2::{Digest, Sha256};
     use std::{fs::File, io::Read};
+    if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+        return Err("ISO path must reference a regular file".into());
+    }
     let mut file = File::open(path).map_err(|e| format!("Cannot open ISO: {e}"))?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     let size = metadata.len();
     if !metadata.is_file() {
         return Err("ISO path must reference a regular file".into());
     }
+    let mut total = 0u64;
     let mut sha = Sha256::new();
     let mut buf = vec![0u8; 1024 * 1024];
     loop {
         let count = file.read(&mut buf).map_err(|e| e.to_string())?;
         if count == 0 { break; }
+        total += count as u64;
         sha.update(&buf[..count]);
+    }
+    if total != size || file.metadata().map_err(|e| e.to_string())?.len() != size {
+        return Err("File size changed during hashing; retry with a stable file".into());
     }
     Ok((size, format!("{:x}", sha.finalize())))
 }
@@ -291,6 +299,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directory_is_rejected() { assert!(iso_digest(".").is_err()); }
     #[test]
     fn menu_is_stable() { assert_eq!(ACTIONS.len(), ICONS.len()); }
     #[test]
