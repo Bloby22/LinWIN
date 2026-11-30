@@ -237,15 +237,33 @@ fn verify_iso(path: &str, expected: &str) -> Result<(), String> {
     else { Err(format!("SHA-256 mismatch: expected {expected}, calculated {actual}")) }
 }
 
+fn source_update(root: &str, action: &str, backup: Option<&str>) -> Result<(), String> {
+    let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let script = root.join("scripts").join("upgrade.sh");
+    if !script.is_file() { return Err("Missing source checkout updater".into()); }
+    let mut command = Command::new("bash");
+    command.current_dir(&root).arg("scripts/upgrade.sh").arg(action);
+    if let Some(name) = backup { command.arg(name); }
+    let status = command.status().map_err(|e| format!("Cannot start Bash updater: {e}"))?;
+    if status.success() { Ok(()) } else { Err(format!("Updater exited with {status}")) }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [] => if let Err(e) = run_tui() { eprintln!("Terminal error: {e}"); std::process::exit(1); },
         [flag] if flag == "--version" || flag == "-V" => println!("LinWIN {VERSION}"),
-        [flag] if flag == "--help" || flag == "-h" => println!("LinWIN {VERSION}\nUsage: linwin-tui [--version | --doctor | --devices | --iso-info FILE | --verify FILE SHA256]"),
+        [flag] if flag == "--help" || flag == "-h" => println!("LinWIN {VERSION}\nUsage: linwin-tui [--version | --doctor | --devices | --iso-info FILE | --verify FILE SHA256 | --check-update ROOT | --upgrade ROOT | --backups ROOT | --rollback ROOT BRANCH]"),
         [flag, path, expected] if flag == "--verify" => match verify_iso(path, expected) {
             Ok(()) => println!("SHA-256 verified"),
             Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+        },
+        [flag, root] if flag == "--check-update" || flag == "--upgrade" || flag == "--backups" => {
+            let action = if flag == "--check-update" { "--check" } else { flag.as_str() };
+            if let Err(e) = source_update(root, action, None) { eprintln!("{e}"); std::process::exit(1); }
+        },
+        [flag, root, backup] if flag == "--rollback" => {
+            if let Err(e) = source_update(root, "--rollback", Some(backup)) { eprintln!("{e}"); std::process::exit(1); }
         },
         [flag] if flag == "--doctor" => print!("{}", doctor()),
         [flag] if flag == "--devices" => print!("{}", run_diagnostics()),
@@ -254,7 +272,7 @@ fn main() {
             Err(e) => { eprintln!("{e}"); std::process::exit(1); },
         },
         _ => {
-            eprintln!("Usage: linwin-tui [--version | --doctor | --devices | --iso-info FILE | --verify FILE SHA256]");
+            eprintln!("Usage: linwin-tui [--version | --doctor | --devices | --iso-info FILE | --verify FILE SHA256 | --check-update ROOT | --upgrade ROOT | --backups ROOT | --rollback ROOT BRANCH]");
             std::process::exit(2);
         }
     }
