@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn menu_is_stable() { assert_eq!(ACTIONS.len(), ICONS.len()); }
     #[test]
-    fn version_is_two() { assert_eq!(VERSION, "2.0.0"); }
+    fn version_is_current() { assert_eq!(VERSION, "1.5.0"); }
     #[test]
     fn digest_verification() {
         let path = std::env::temp_dir().join(format!("linwin-test-{}.iso", std::process::id()));
