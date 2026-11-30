@@ -1,6 +1,6 @@
 # Linwin - Windows Installation USB Creator
 # License: MIT
-# Windows backend, version 1.3.1
+# Windows backend, version 1.5.0
 #Requires -Version 5.1
 
 param(
@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($Version) {
-    '1.3.1'
+    '1.5.0'
     return
 }
 
@@ -53,7 +53,7 @@ function Write-Log([string]$message) {
     }
     catch { }
 }
-Write-Log 'Linwin 1.3.1 started'
+Write-Log 'Linwin 1.5.0 started'
 
 # Localization
 $languages = @{
@@ -160,7 +160,7 @@ $languages = @{
 }
 
 # Language selection
-Write-Host '◆ Linwin v1.3.1' -ForegroundColor Cyan
+Write-Host '◆ Linwin v1.5.0' -ForegroundColor Cyan
 Write-Host '1) Čeština (CZ)  2) English (EN)  3) Polski (PL)  4) Deutsch (DE)  5) Slovenčina (SK)'
 
 $lang = switch (Read-Host '>') {
