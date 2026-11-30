@@ -116,12 +116,13 @@ fn run_diagnostics() -> String {
     }
 }
 
-fn iso_info(path: &str) -> Result<String, String> {
+fn iso_digest(path: &str) -> Result<(u64, String), String> {
     use sha2::{Digest, Sha256};
     use std::{fs::File, io::Read};
     let mut file = File::open(path).map_err(|e| format!("Cannot open ISO: {e}"))?;
-    let size = file.metadata().map_err(|e| e.to_string())?.len();
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    let size = metadata.len();
+    if !metadata.is_file() {
         return Err("ISO path must reference a regular file".into());
     }
     let mut sha = Sha256::new();
@@ -131,7 +132,12 @@ fn iso_info(path: &str) -> Result<String, String> {
         if count == 0 { break; }
         sha.update(&buf[..count]);
     }
-    Ok(format!("File: {path}\nSize: {size} bytes\nSHA-256: {:x}\nHash verification requires an independently trusted expected hash.", sha.finalize()))
+    Ok((size, format!("{:x}", sha.finalize())))
+}
+
+fn iso_info(path: &str) -> Result<String, String> {
+    let (size, digest) = iso_digest(path)?;
+    Ok(format!("File: {path}\nSize: {size} bytes\nSHA-256: {digest}\nHash verification requires an independently trusted expected hash."))
 }
 
 fn draw(frame: &mut ratatui::Frame, app: &App) {
@@ -226,10 +232,7 @@ fn verify_iso(path: &str, expected: &str) -> Result<(), String> {
     if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Expected SHA-256 must contain exactly 64 hexadecimal characters".into());
     }
-    let info = iso_info(path)?;
-    let actual = info.lines().rev().nth(1)
-        .and_then(|line| line.strip_prefix("SHA-256: "))
-        .ok_or("Missing calculated digest")?;
+    let (_, actual) = iso_digest(path)?;
     if actual.eq_ignore_ascii_case(expected) { Ok(()) }
     else { Err(format!("SHA-256 mismatch: expected {expected}, calculated {actual}")) }
 }
