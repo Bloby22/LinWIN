@@ -1,0 +1,244 @@
+use std::{io::{self, Stdout}, process::Command, time::Duration};
+
+use crossterm::{
+    event::{self, Event, KeyCode, KeyEventKind},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{
+    backend::CrosstermBackend,
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    Terminal,
+};
+
+type Screen = Terminal<CrosstermBackend<Stdout>>;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const BG: Color = Color::Rgb(15, 20, 28);
+const FG: Color = Color::Rgb(220, 229, 236);
+const ACCENT: Color = Color::Rgb(129, 219, 205);
+
+#[derive(Clone, Copy)]
+enum Operation { Devices, Doctor, IsoInfo, Create, Upgrade }
+
+impl Operation {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Devices => "USB devices",
+            Self::Doctor => "System doctor",
+            Self::IsoInfo => "ISO information",
+            Self::Create => "Create installation media",
+            Self::Upgrade => "Upgrade",
+        }
+    }
+    fn description(self) -> &'static str {
+        match self {
+            Self::Devices => "View USB devices with the original backend's read-only diagnostics.",
+            Self::Doctor => "Check OS, executable paths and backend availability.",
+            Self::IsoInfo => "Read ISO metadata and calculate its SHA-256 without mounting or writing.",
+            Self::Create => "Show instructions for the existing verified media creation workflow.",
+            Self::Upgrade => "Show safe instructions for upgrading the source checkout.",
+        }
+    }
+}
+
+const ACTIONS: &[Operation] = &[
+    Operation::Devices, Operation::Doctor, Operation::IsoInfo, Operation::Create, Operation::Upgrade,
+];
+
+const ICONS: [[&str; 5]; 5] = [
+    ["  ## ", " ####", "#####", " ####", "  ## "],
+    [" ### ", "# # #", " ### ", "  #  ", "  #  "],
+    [" ### ", "#   #", "# # #", "#   #", " ### "],
+    ["#####", "# # #", "#####", " # # ", " # # "],
+    ["  #  ", " ### ", "#####", "  #  ", "  #  "],
+];
+
+struct App {
+    selected: usize,
+    detail: String,
+}
+
+impl App {
+    fn new() -> Self {
+        Self {
+            selected: 0,
+            detail: "Welcome. Arrow keys navigate; Enter opens details; Q quits.\nNo device is modified by this interface.".to_string(),
+        }
+    }
+    fn activate(&mut self) {
+        let op = ACTIONS[self.selected];
+        self.detail = match op {
+            Operation::Devices => run_diagnostics(),
+            Operation::Doctor => doctor(),
+            Operation::IsoInfo => "Run: linwin-tui --iso-info <path-to-iso>\nThis computes the local SHA-256 and reports file size.".into(),
+            Operation::Create => "The v2 TUI does not write disks. Use the existing Linux or Windows backend directly after inspecting its safety requirements. Creation is never launched automatically.".into(),
+            Operation::Upgrade => "Automatic self-update is not implemented yet.\nFor source checkouts, review upstream changes and use git pull only after saving local changes. Never download and execute unverified scripts.".into(),
+        };
+    }
+}
+
+fn doctor() -> String {
+    let mut result = format!("LinWIN v{VERSION}\nPlatform: {}\n", std::env::consts::OS);
+    for cmd in ["git", "bash", "pwsh", "lsblk", "sha256sum"] {
+        let status = if find_executable(cmd) { "available" } else { "missing" };
+        result.push_str(&format!("{cmd}: {status}\n"));
+    }
+    result
+}
+
+fn find_executable(command: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else { return false; };
+    let extensions: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd"] } else { &[""] };
+    std::env::split_paths(&paths).any(|p| {
+        extensions.iter().any(|ext| p.join(format!("{command}{ext}")).is_file())
+    })
+}
+
+fn run_diagnostics() -> String {
+    // No disk-modifying commands are executed here. The OS backend owns device filtering.
+    let result = if cfg!(windows) {
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", "Get-Disk | Select-Object Number,FriendlyName,BusType,Size,IsBoot,IsSystem | Format-Table -AutoSize"])
+            .output()
+    } else {
+        Command::new("lsblk")
+            .args(["-o", "NAME,SIZE,TRAN,TYPE,MOUNTPOINTS"])
+            .output()
+    };
+    match result {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Ok(out) => format!("Device listing failed: {}", String::from_utf8_lossy(&out.stderr)),
+        Err(err) => format!("Unable to list devices: {err}"),
+    }
+}
+
+fn iso_info(path: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::{fs::File, io::Read};
+    let mut file = File::open(path).map_err(|e| format!("Cannot open ISO: {e}"))?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("ISO path must reference a regular file".into());
+    }
+    let mut sha = Sha256::new();
+    let mut buf = [0u8; 1024 * 1024];
+    loop {
+        let count = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if count == 0 { break; }
+        sha.update(&buf[..count]);
+    }
+    Ok(format!("File: {path}\nSize: {size} bytes\nSHA-256: {:x}\nHash verification requires an independently trusted expected hash.", sha.finalize()))
+}
+
+fn draw(frame: &mut ratatui::Frame, app: &App) {
+    let full = frame.area();
+    frame.render_widget(Block::default().style(Style::default().bg(BG)), full);
+    let columns = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(5), Constraint::Min(10), Constraint::Length(2)])
+        .split(full);
+    let banner = Paragraph::new(vec![
+        Line::from(vec![Span::styled(" LINWIN ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)), Span::styled(format!("  v{VERSION}"), Style::default().fg(FG))]),
+        Line::from(Span::styled(" Bootable media toolkit / safe preview ", Style::default().fg(Color::Gray))),
+        Line::from(Span::styled(" ASCII pixel icons / no emoji or icon fonts ", Style::default().fg(Color::Gray))),
+    ]).block(Block::default().borders(Borders::BOTTOM).border_style(Style::default().fg(ACCENT)));
+    frame.render_widget(banner, columns[0]);
+    let panes = Layout::default().direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)]).split(columns[1]);
+    let list_items: Vec<ListItem> = ACTIONS.iter().enumerate().map(|(i, item)| {
+        let pixels = ICONS[i].iter().map(|row| row.trim()).collect::<Vec<_>>().join("/");
+        ListItem::new(format!(" {:<19} {}", item.title(), pixels))
+    }).collect();
+    let mut state = ListState::default().with_selected(Some(app.selected));
+    frame.render_stateful_widget(
+        List::new(list_items)
+            .block(Block::default().borders(Borders::ALL).title(" ACTIONS "))
+            .highlight_style(Style::default().fg(BG).bg(ACCENT).add_modifier(Modifier::BOLD)),
+        panes[0],
+        &mut state
+    );
+    let description = format!("{}\n\n{}", ACTIONS[app.selected].description(), app.detail);
+    frame.render_widget(
+        Paragraph::new(description).wrap(Wrap { trim: false })
+            .block(Block::default().borders(Borders::ALL).title(" DETAILS ")),
+        panes[1]
+    );
+    frame.render_widget(
+        Paragraph::new(" Up/Down: select    Enter: open    Q/Esc: quit ")
+            .style(Style::default().fg(ACCENT)),
+        columns[2]
+    );
+}
+
+fn run_tui() -> io::Result<()> {
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    if let Err(e) = execute!(stdout, EnterAlternateScreen) {
+        let _ = disable_raw_mode();
+        return Err(e);
+    }
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = match Terminal::new(backend) {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = disable_raw_mode();
+            let _ = execute!(io::stdout(), LeaveAlternateScreen);
+            return Err(e);
+        }
+    };
+    let result = (|| {
+        let mut app = App::new();
+        loop {
+            terminal.draw(|frame| draw(frame, &app))?;
+            if !event::poll(Duration::from_millis(250))? { continue; }
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Press { continue; }
+                match key.code {
+                    KeyCode::Char('q') | KeyCode::Esc => break,
+                    KeyCode::Down => app.selected = (app.selected + 1) % ACTIONS.len(),
+                    KeyCode::Up => app.selected = (app.selected + ACTIONS.len() - 1) % ACTIONS.len(),
+                    KeyCode::Enter => app.activate(),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    })();
+    let cleanup = disable_raw_mode();
+    let leave = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+    let show = terminal.show_cursor();
+    result.and(cleanup).and(leave).and(show)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => if let Err(e) = run_tui() { eprintln!("Terminal error: {e}"); std::process::exit(1); },
+        [flag] if flag == "--version" || flag == "-V" => println!("LinWIN {VERSION}"),
+        [flag] if flag == "--doctor" => print!("{}", doctor()),
+        [flag] if flag == "--devices" => print!("{}", run_diagnostics()),
+        [flag, path] if flag == "--iso-info" => match iso_info(path) {
+            Ok(info) => println!("{info}"),
+            Err(e) => { eprintln!("{e}"); std::process::exit(1); },
+        },
+        _ => {
+            eprintln!("Usage: linwin-tui [--version | --doctor | --devices | --iso-info FILE]");
+            std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn menu_is_stable() { assert_eq!(ACTIONS.len(), ICONS.len()); }
+    #[test]
+    fn version_is_two() { assert_eq!(VERSION, "2.0.0"); }
+    #[test]
+    fn missing_iso_is_rejected() { assert!(iso_info("this-file-does-not-exist.iso").is_err()); }
+}
