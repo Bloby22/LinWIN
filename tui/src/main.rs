@@ -1,4 +1,4 @@
-use std::{io::{self, Stdout}, process::Command, time::Duration};
+use std::{io::{self, IsTerminal}, process::Command, time::Duration};
 
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
@@ -13,8 +13,6 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
     Terminal,
 };
-
-type Screen = Terminal<CrosstermBackend<Stdout>>;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BG: Color = Color::Rgb(15, 20, 28);
@@ -60,16 +58,19 @@ const ICONS: [[&str; 5]; 5] = [
 struct App {
     selected: usize,
     detail: String,
+    scroll: u16,
 }
 
 impl App {
     fn new() -> Self {
         Self {
             selected: 0,
+            scroll: 0,
             detail: "Welcome. Arrow keys navigate; Enter opens details; Q quits.\nNo device is modified by this interface.".to_string(),
         }
     }
     fn activate(&mut self) {
+        self.scroll = 0;
         let op = ACTIONS[self.selected];
         self.detail = match op {
             Operation::Devices => run_diagnostics(),
@@ -156,6 +157,9 @@ fn draw(frame: &mut ratatui::Frame, app: &App) {
     let panes = Layout::default().direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(45), Constraint::Percentage(55)]).split(columns[1]);
     let list_items: Vec<ListItem> = ACTIONS.iter().enumerate().map(|(i, item)| {
+        if panes[0].height < 27 || panes[0].width < 36 {
+            return ListItem::new(Line::from(vec![Span::styled("  ", Style::default().bg(ACCENT)), Span::raw(format!(" {}", item.title()))]));
+        }
         let lines: Vec<Line> = ICONS[i].iter().enumerate().map(|(y, row)| {
             let mut spans = vec![Span::raw(" ")];
             for pixel in row.chars() {
@@ -171,24 +175,27 @@ fn draw(frame: &mut ratatui::Frame, app: &App) {
     frame.render_stateful_widget(
         List::new(list_items)
             .block(Block::default().borders(Borders::ALL).title(" ACTIONS "))
-            .highlight_style(Style::default().fg(BG).bg(ACCENT).add_modifier(Modifier::BOLD)),
+            .highlight_style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD | Modifier::REVERSED)),
         panes[0],
         &mut state
     );
     let description = format!("{}\n\n{}", ACTIONS[app.selected].description(), app.detail);
     frame.render_widget(
-        Paragraph::new(description).wrap(Wrap { trim: false })
+        Paragraph::new(description).wrap(Wrap { trim: false }).scroll((app.scroll, 0))
             .block(Block::default().borders(Borders::ALL).title(" DETAILS ")),
         panes[1]
     );
     frame.render_widget(
-        Paragraph::new(" Up/Down: select    Enter: open    Q/Esc: quit ")
+        Paragraph::new(" Up/Down: select  Enter: open  PgUp/PgDn: scroll  Q/Esc: quit ")
             .style(Style::default().fg(ACCENT)),
         columns[2]
     );
 }
 
 fn run_tui() -> io::Result<()> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "Interactive terminal required; use --help for CLI commands"));
+    }
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     if let Err(e) = execute!(stdout, EnterAlternateScreen) {
@@ -213,8 +220,11 @@ fn run_tui() -> io::Result<()> {
                 if key.kind != KeyEventKind::Press { continue; }
                 match key.code {
                     KeyCode::Char('q') | KeyCode::Esc => break,
-                    KeyCode::Down => app.selected = (app.selected + 1) % ACTIONS.len(),
-                    KeyCode::Up => app.selected = (app.selected + ACTIONS.len() - 1) % ACTIONS.len(),
+                    KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => break,
+                    KeyCode::PageDown => app.scroll = app.scroll.saturating_add(5),
+                    KeyCode::PageUp => app.scroll = app.scroll.saturating_sub(5),
+                    KeyCode::Down => { app.selected = (app.selected + 1) % ACTIONS.len(); app.scroll = 0; app.detail.clear(); },
+                    KeyCode::Up => { app.selected = (app.selected + ACTIONS.len() - 1) % ACTIONS.len(); app.scroll = 0; app.detail.clear(); },
                     KeyCode::Enter => app.activate(),
                     _ => {}
                 }
