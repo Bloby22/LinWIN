@@ -27,7 +27,7 @@ impl Operation {
         match self {
             Self::Devices => "USB devices",
             Self::Doctor => "System doctor",
-            Self::IsoInfo => "ISO information",
+            Self::IsoInfo => "Downloaded ISO images",
             Self::Create => "Create installation media",
             Self::Upgrade => "Upgrade",
         }
@@ -36,7 +36,7 @@ impl Operation {
         match self {
             Self::Devices => "View the operating system's read-only disk inventory.",
             Self::Doctor => "Check OS, executable paths and backend availability.",
-            Self::IsoInfo => "Read ISO metadata and calculate its SHA-256 without mounting or writing.",
+            Self::IsoInfo => "Discover ISO images in Downloads. File names do not prove OS identity.",
             Self::Create => "Show instructions for the existing verified media creation workflow.",
             Self::Upgrade => "Show safe instructions for upgrading the source checkout.",
         }
@@ -75,7 +75,7 @@ impl App {
         self.detail = match op {
             Operation::Devices => run_diagnostics(),
             Operation::Doctor => doctor(),
-            Operation::IsoInfo => "Run: linwin-tui --iso-info <path-to-iso>\nThis computes the local SHA-256 and reports file size.".into(),
+            Operation::IsoInfo => downloaded_isos(),
             Operation::Create => "The v2 TUI does not write disks. Use the existing Linux or Windows backend directly after inspecting its safety requirements. Creation is never launched automatically.".into(),
             Operation::Upgrade => "Source checkout commands (run from repository root):\nbash scripts/upgrade.sh --check\nbash scripts/upgrade.sh --upgrade\nbash scripts/upgrade.sh --backups\nbash scripts/upgrade.sh --rollback BRANCH\nPackaged binary updates are not supported yet.".into(),
         };
@@ -114,6 +114,57 @@ fn run_diagnostics() -> String {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
         Ok(out) => format!("Device listing failed: {}", String::from_utf8_lossy(&out.stderr)),
         Err(err) => format!("Unable to list devices: {err}"),
+    }
+}
+
+fn downloads_dir() -> Option<std::path::PathBuf> {
+    if cfg!(windows) {
+        if let Ok(out) = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path"]).output() {
+            if out.status.success() {
+                let path = std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+                if path.is_dir() { return Some(path); }
+            }
+        }
+    } else if let Ok(out) = Command::new("xdg-user-dir").arg("DOWNLOAD").output() {
+        if out.status.success() {
+            let path = std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+            if path.is_dir() { return Some(path); }
+        }
+    }
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(|p| std::path::PathBuf::from(p).join("Downloads"))
+}
+
+fn scan_isos(dir: &std::path::Path) -> io::Result<Vec<(std::path::PathBuf, u64)>> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_file() && path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("iso")) {
+            files.push((path, entry.metadata()?.len()));
+        }
+    }
+    files.sort_by(|a,b| a.0.cmp(&b.0));
+    Ok(files)
+}
+
+fn downloaded_isos() -> String {
+    let Some(dir) = downloads_dir() else { return "Downloads folder not found.".into(); };
+    match scan_isos(&dir) {
+        Ok(files) if files.is_empty() => format!("No ISO images found in {}", dir.display()),
+        Ok(files) => {
+            let mut result = format!("Downloads: {}\n\n", dir.display());
+            for (path, size) in files {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let lower = name.to_ascii_lowercase();
+                let hint = if lower.contains("windows") || lower.contains("win11") || lower.contains("win10") { "Windows" }
+                    else if ["ubuntu","debian","fedora","archlinux","linux","mint","opensuse"].iter().any(|s| lower.contains(*s)) { "Linux" }
+                    else { "Unknown OS" };
+                result.push_str(&format!("{name}\n  {hint} (filename hint) | {:.2} GiB\n  {}\n\n", size as f64 / 1073741824.0, path.display()));
+            }
+            result
+        }
+        Err(e) => format!("Cannot scan {}: {e}", dir.display()),
     }
 }
 
@@ -271,7 +322,7 @@ fn main() {
     match args.as_slice() {
         [] => if let Err(e) = run_tui() { eprintln!("Terminal error: {e}"); std::process::exit(1); },
         [flag] if flag == "--version" || flag == "-V" => println!("LinWIN {VERSION}"),
-        [flag] if flag == "--help" || flag == "-h" => println!("LinWIN {VERSION}\nUsage: linwin-tui [--version | --doctor | --devices | --iso-info FILE | --verify FILE SHA256 | --check-update ROOT | --upgrade ROOT | --backups ROOT | --rollback ROOT BRANCH]"),
+        [flag] if flag == "--help" || flag == "-h" => println!("LinWIN {VERSION}\nUsage: linwin-tui [--version | --doctor | --devices | --isos | --iso-info FILE | --verify FILE SHA256 | --check-update ROOT | --upgrade ROOT | --backups ROOT | --rollback ROOT BRANCH]"),
         [flag, path, expected] if flag == "--verify" => match verify_iso(path, expected) {
             Ok(()) => println!("SHA-256 verified"),
             Err(e) => { eprintln!("{e}"); std::process::exit(1); }
@@ -284,13 +335,14 @@ fn main() {
             if let Err(e) = source_update(root, "--rollback", Some(backup)) { eprintln!("{e}"); std::process::exit(1); }
         },
         [flag] if flag == "--doctor" => print!("{}", doctor()),
+        [flag] if flag == "--isos" => print!("{}", downloaded_isos()),
         [flag] if flag == "--devices" => print!("{}", run_diagnostics()),
         [flag, path] if flag == "--iso-info" => match iso_info(path) {
             Ok(info) => println!("{info}"),
             Err(e) => { eprintln!("{e}"); std::process::exit(1); },
         },
         _ => {
-            eprintln!("Usage: linwin-tui [--version | --doctor | --devices | --iso-info FILE | --verify FILE SHA256 | --check-update ROOT | --upgrade ROOT | --backups ROOT | --rollback ROOT BRANCH]");
+            eprintln!("Usage: linwin-tui [--version | --doctor | --devices | --isos | --iso-info FILE | --verify FILE SHA256 | --check-update ROOT | --upgrade ROOT | --backups ROOT | --rollback ROOT BRANCH]");
             std::process::exit(2);
         }
     }
