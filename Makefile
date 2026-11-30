@@ -5,6 +5,9 @@ check:
 	shellcheck --severity=warning linwin.sh
 
 test: check
+	bash -n scripts/upgrade.sh
+	shellcheck --severity=warning scripts/upgrade.sh
+	bash tests/test_upgrade.sh
 	bash tests/test_safety.sh
 	bash tests/test_dependencies.sh
 	bash tests/test_localization.sh
