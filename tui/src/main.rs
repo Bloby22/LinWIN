@@ -222,11 +222,28 @@ fn run_tui() -> io::Result<()> {
     result.and(cleanup).and(leave).and(show)
 }
 
+fn verify_iso(path: &str, expected: &str) -> Result<(), String> {
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Expected SHA-256 must contain exactly 64 hexadecimal characters".into());
+    }
+    let info = iso_info(path)?;
+    let actual = info.lines().rev().nth(1)
+        .and_then(|line| line.strip_prefix("SHA-256: "))
+        .ok_or("Missing calculated digest")?;
+    if actual.eq_ignore_ascii_case(expected) { Ok(()) }
+    else { Err(format!("SHA-256 mismatch: expected {expected}, calculated {actual}")) }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [] => if let Err(e) = run_tui() { eprintln!("Terminal error: {e}"); std::process::exit(1); },
         [flag] if flag == "--version" || flag == "-V" => println!("LinWIN {VERSION}"),
+        [flag] if flag == "--help" || flag == "-h" => println!("LinWIN {VERSION}\nUsage: linwin-tui [--version | --doctor | --devices | --iso-info FILE | --verify FILE SHA256]"),
+        [flag, path, expected] if flag == "--verify" => match verify_iso(path, expected) {
+            Ok(()) => println!("SHA-256 verified"),
+            Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+        },
         [flag] if flag == "--doctor" => print!("{}", doctor()),
         [flag] if flag == "--devices" => print!("{}", run_diagnostics()),
         [flag, path] if flag == "--iso-info" => match iso_info(path) {
@@ -234,7 +251,7 @@ fn main() {
             Err(e) => { eprintln!("{e}"); std::process::exit(1); },
         },
         _ => {
-            eprintln!("Usage: linwin-tui [--version | --doctor | --devices | --iso-info FILE]");
+            eprintln!("Usage: linwin-tui [--version | --doctor | --devices | --iso-info FILE | --verify FILE SHA256]");
             std::process::exit(2);
         }
     }
@@ -247,6 +264,19 @@ mod tests {
     fn menu_is_stable() { assert_eq!(ACTIONS.len(), ICONS.len()); }
     #[test]
     fn version_is_two() { assert_eq!(VERSION, "2.0.0"); }
+    #[test]
+    fn digest_verification() {
+        let path = std::env::temp_dir().join(format!("linwin-test-{}.iso", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let name = path.to_str().unwrap();
+        let valid = verify_iso(name, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let invalid = verify_iso(name, &"0".repeat(64));
+        std::fs::remove_file(path).unwrap();
+        assert!(valid.is_ok());
+        assert!(invalid.is_err());
+    }
+    #[test]
+    fn malformed_digest_is_rejected() { assert!(verify_iso("unused", "bad").is_err()); }
     #[test]
     fn missing_iso_is_rejected() { assert!(iso_info("this-file-does-not-exist.iso").is_err()); }
 }
