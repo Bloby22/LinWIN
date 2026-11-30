@@ -8,10 +8,13 @@
 #
 # License: MIT
 # Copyright (c) 2026 Michal
-# Version: 1.5.0
+# Version: 1.6.0
 #
-# Usage: sudo ./linwin.sh [--sha256 HASH]
+# Usage: sudo ./linwin.sh [--dry-run] [--sha256 HASH]
+#   --dry-run       Run every check and stop before anything is written.
 #   --sha256 HASH   Abort unless the ISO has exactly this SHA-256.
+#   --version       Print the version and exit.
+#   --diagnostics   Read-only device inventory (no root needed).
 #   LINWIN_MAX_GIB  Largest USB disk offered as a target (default 128).
 #
 
@@ -22,8 +25,9 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 umask 077
 
 readonly APP_NAME="Linwin"
-readonly APP_VERSION="1.5.0"
+readonly APP_VERSION="1.6.0"
 readonly LOG_FILE="/var/log/linwin.log"
+readonly LOCK_FILE="/run/lock/linwin.lock"
 readonly MIN_DISK_BYTES=$((8 * 1024 * 1024 * 1024))
 readonly MARGIN_BYTES=$((272 * 1024 * 1024))
 
@@ -38,6 +42,7 @@ LANG_CODE="EN"
 ISO_PATH=""
 ISO_BYTES=0
 EXPECTED_SHA256=""
+DRY_RUN=0
 TARGET_DEV=""
 TARGET_ID=""
 PART_DEV=""
@@ -45,10 +50,13 @@ MNT_ISO=""
 MNT_USB=""
 MAX_DISK_BYTES=0
 USB_LIST=()
+# Not readonly on purpose: the test suite points it at a fake sysfs tree.
+SYS_BLOCK="/sys/class/block"
 
 declare -A T
 
 # Load translated interface strings.
+# Confirmation words stay ASCII so they can be typed on any keyboard layout.
 load_language() {
     case "$LANG_CODE" in
         CZ)
@@ -82,102 +90,130 @@ load_language() {
             T[INSTALL]="Nainstaluj: parted dosfstools wimtools rsync util-linux"
             T[CHOOSE]="[✗] Neplatná volba."
             T[CLEANUP]="[↻] Uklízím dočasné přípojné body..."
+            T[HASHING]="[↻] Počítám SHA-256 ISO souboru..."
+            T[HASH_OK]="[✓] Hash ISO odpovídá očekávané hodnotě."
+            T[HASH_NONE]="[!] Nebylo zadáno --sha256. Porovnej tento hash s hodnotou od poskytovatele ISO."
+            T[HASH_BAD]="[✗] SHA-256 ISO neodpovídá hodnotě z --sha256."
+            T[VERIFYING]="[↻] Ověřuji zkopírované soubory..."
+            T[DRY_DONE]="[✓] Zkušební běh dokončen. Nic nebylo zapsáno."
+            T[LOCKED]="[✗] Linwin už běží v jiném procesu."
             ;;
         SK)
-            T[TITLE]="[◆] Vytvorenie instalacneho USB Windows"
-            T[SEARCH_ISO]="[↻] Hladam ISO subory..."
-            T[NO_ISO]="[?] Zadaj cestu k ISO suboru:"
-            T[SELECT_ISO]="[?] Vyber ISO subor:"
-            T[MANUAL_ISO]="Vlastna cesta"
-            T[BAD_ISO]="[✗] ISO subor neexistuje alebo sa neda citat."
-            T[SEARCH_USB]="[↻] Hladam USB disky..."
-            T[NO_USB]="[✗] Nenaslo sa bezpecne USB zariadenie."
-            T[SELECT_USB]="[→] Vyber cielovy USB disk:"
-            T[WARNING]="[!] POZOR: VSETKY DATA BUDU VYMAZANE:"
-            T[CONFIRM]="[?] Na potvrdenie napis PRESNE"
+            T[TITLE]="[◆] Vytvorenie inštalačného USB Windows"
+            T[SEARCH_ISO]="[↻] Hľadám ISO súbory..."
+            T[NO_ISO]="[?] Zadaj cestu k ISO súboru:"
+            T[SELECT_ISO]="[?] Vyber ISO súbor:"
+            T[MANUAL_ISO]="Vlastná cesta"
+            T[BAD_ISO]="[✗] ISO súbor neexistuje alebo sa nedá čítať."
+            T[SEARCH_USB]="[↻] Hľadám USB disky..."
+            T[NO_USB]="[✗] Nenašlo sa bezpečné USB zariadenie."
+            T[SELECT_USB]="[→] Vyber cieľový USB disk:"
+            T[WARNING]="[!] POZOR: VŠETKY DÁTA BUDÚ VYMAZANÉ:"
+            T[CONFIRM]="[?] Na potvrdenie napíš PRESNE"
             T[CONFIRM_WORD]="ZMAZAT"
-            T[CANCEL]="[✗] Operacia zrusena."
-            T[UNSAFE]="[✗] Disk nie je bezpecnym cielom. Operacia zastavena."
-            T[STEP1]="[↻] Vytvaram GPT a FAT32..."
-            T[STEP2]="[↻] Pripajam ISO a USB..."
-            T[STEP3]="[↻] Kopirujem instalacne subory..."
-            T[SPLIT]="[↻] Rozdelujem velky install.wim..."
-            T[COPY_WIM]="[↻] Kopirujem install.wim..."
-            T[COPY_ESD]="[↻] Kopirujem install.esd..."
-            T[ESD_LARGE]="[✗] install.esd je prilis velky pre FAT32."
+            T[CANCEL]="[✗] Operácia zrušená."
+            T[UNSAFE]="[✗] Disk nie je bezpečným cieľom. Operácia zastavená."
+            T[STEP1]="[↻] Vytváram GPT a FAT32..."
+            T[STEP2]="[↻] Pripájam ISO a USB..."
+            T[STEP3]="[↻] Kopírujem inštalačné súbory..."
+            T[SPLIT]="[↻] Rozdeľujem veľký install.wim..."
+            T[COPY_WIM]="[↻] Kopírujem install.wim..."
+            T[COPY_ESD]="[↻] Kopírujem install.esd..."
+            T[ESD_LARGE]="[✗] install.esd je príliš veľký pre FAT32."
             T[MISSING]="[✗] ISO neobsahuje install.wim ani install.esd."
-            T[SYNC]="[↻] Synchronizujem data. Neodpajaj USB..."
-            T[DONE]="[✓] Hotovo! USB je pripravene pre UEFI."
-            T[FAILED]="[✗] Operacia zlyhala."
+            T[SYNC]="[↻] Synchronizujem dáta. Neodpájaj USB..."
+            T[DONE]="[✓] Hotovo! USB je pripravené pre UEFI."
+            T[FAILED]="[✗] Operácia zlyhala."
             T[ROOT]="[!] Spusti skript ako root pomocou sudo."
-            T[DEPS]="[!] Chyba nastroj"
-            T[INSTALL]="Nainstaluj: parted dosfstools wimtools rsync util-linux"
-            T[CHOOSE]="[✗] Neplatna volba."
-            T[CLEANUP]="[↻] Upratujem docasne miesta pripojenia..."
+            T[DEPS]="[!] Chýba nástroj"
+            T[INSTALL]="Nainštaluj: parted dosfstools wimtools rsync util-linux"
+            T[CHOOSE]="[✗] Neplatná voľba."
+            T[CLEANUP]="[↻] Upratujem dočasné miesta pripojenia..."
+            T[HASHING]="[↻] Počítam SHA-256 ISO súboru..."
+            T[HASH_OK]="[✓] Hash ISO zodpovedá očakávanej hodnote."
+            T[HASH_NONE]="[!] Nebolo zadané --sha256. Porovnaj tento hash s hodnotou od poskytovateľa ISO."
+            T[HASH_BAD]="[✗] SHA-256 ISO nezodpovedá hodnote z --sha256."
+            T[VERIFYING]="[↻] Overujem skopírované súbory..."
+            T[DRY_DONE]="[✓] Skúšobný beh dokončený. Nič sa nezapísalo."
+            T[LOCKED]="[✗] Linwin už beží v inom procese."
             ;;
         PL)
             T[TITLE]="[◆] Tworzenie instalacyjnego USB Windows"
-            T[SEARCH_ISO]="[↻] Wyszukiwanie plikow ISO..."
-            T[NO_ISO]="[?] Podaj sciezke do pliku ISO:"
+            T[SEARCH_ISO]="[↻] Wyszukiwanie plików ISO..."
+            T[NO_ISO]="[?] Podaj ścieżkę do pliku ISO:"
             T[SELECT_ISO]="[?] Wybierz plik ISO:"
-            T[MANUAL_ISO]="Wlasna sciezka"
+            T[MANUAL_ISO]="Własna ścieżka"
             T[BAD_ISO]="[✗] Plik ISO nie istnieje lub jest nieczytelny."
-            T[SEARCH_USB]="[↻] Wyszukiwanie dyskow USB..."
-            T[NO_USB]="[✗] Nie znaleziono bezpiecznego urzadzenia USB."
+            T[SEARCH_USB]="[↻] Wyszukiwanie dysków USB..."
+            T[NO_USB]="[✗] Nie znaleziono bezpiecznego urządzenia USB."
             T[SELECT_USB]="[→] Wybierz dysk docelowy:"
-            T[WARNING]="[!] UWAGA: WSZYSTKIE DANE ZOSTANA USUNIETE:"
-            T[CONFIRM]="[?] Aby potwierdzic, wpisz DOKLADNIE"
+            T[WARNING]="[!] UWAGA: WSZYSTKIE DANE ZOSTANĄ USUNIĘTE:"
+            T[CONFIRM]="[?] Aby potwierdzić, wpisz DOKŁADNIE"
             T[CONFIRM_WORD]="USUN"
             T[CANCEL]="[✗] Operacja anulowana."
             T[UNSAFE]="[✗] Dysk nie jest bezpiecznym celem. Operacja zatrzymana."
             T[STEP1]="[↻] Tworzenie GPT i FAT32..."
             T[STEP2]="[↻] Montowanie ISO i USB..."
-            T[STEP3]="[↻] Kopiowanie plikow instalacyjnych..."
-            T[SPLIT]="[↻] Dzielenie duzego install.wim..."
+            T[STEP3]="[↻] Kopiowanie plików instalacyjnych..."
+            T[SPLIT]="[↻] Dzielenie dużego install.wim..."
             T[COPY_WIM]="[↻] Kopiowanie install.wim..."
             T[COPY_ESD]="[↻] Kopiowanie install.esd..."
-            T[ESD_LARGE]="[✗] install.esd jest zbyt duzy dla FAT32."
+            T[ESD_LARGE]="[✗] install.esd jest zbyt duży dla FAT32."
             T[MISSING]="[✗] ISO nie zawiera install.wim ani install.esd."
-            T[SYNC]="[↻] Synchronizowanie danych. Nie odlaczaj USB..."
+            T[SYNC]="[↻] Synchronizowanie danych. Nie odłączaj USB..."
             T[DONE]="[✓] Gotowe! USB jest przygotowane dla UEFI."
-            T[FAILED]="[✗] Operacja nie powiodla sie."
+            T[FAILED]="[✗] Operacja nie powiodła się."
             T[ROOT]="[!] Uruchom skrypt jako root przez sudo."
-            T[DEPS]="[!] Brakuje narzedzia"
+            T[DEPS]="[!] Brakuje narzędzia"
             T[INSTALL]="Zainstaluj: parted dosfstools wimtools rsync util-linux"
-            T[CHOOSE]="[✗] Nieprawidlowy wybor."
-            T[CLEANUP]="[↻] Usuwanie tymczasowych punktow montowania..."
+            T[CHOOSE]="[✗] Nieprawidłowy wybór."
+            T[CLEANUP]="[↻] Usuwanie tymczasowych punktów montowania..."
+            T[HASHING]="[↻] Obliczanie SHA-256 pliku ISO..."
+            T[HASH_OK]="[✓] Skrót ISO zgadza się z oczekiwaną wartością."
+            T[HASH_NONE]="[!] Nie podano --sha256. Porównaj ten skrót z wartością od dostawcy ISO."
+            T[HASH_BAD]="[✗] SHA-256 ISO nie zgadza się z --sha256."
+            T[VERIFYING]="[↻] Weryfikacja skopiowanych plików..."
+            T[DRY_DONE]="[✓] Test zakończony. Nic nie zostało zapisane."
+            T[LOCKED]="[✗] Linwin jest już uruchomiony."
             ;;
         DE)
             T[TITLE]="[◆] Windows Installations-USB erstellen"
             T[SEARCH_ISO]="[↻] Suche nach ISO-Dateien..."
             T[NO_ISO]="[?] ISO-Dateipfad eingeben:"
-            T[SELECT_ISO]="[?] ISO-Datei waehlen:"
+            T[SELECT_ISO]="[?] ISO-Datei wählen:"
             T[MANUAL_ISO]="Eigener Pfad"
             T[BAD_ISO]="[✗] ISO-Datei existiert nicht oder ist nicht lesbar."
             T[SEARCH_USB]="[↻] Suche USB-Laufwerke..."
-            T[NO_USB]="[✗] Kein sicheres USB-Geraet gefunden."
-            T[SELECT_USB]="[→] Ziellaufwerk waehlen:"
-            T[WARNING]="[!] WARNUNG: ALLE DATEN WERDEN GELOESCHT:"
-            T[CONFIRM]="[?] Zur Bestaetigung EXAKT eingeben"
+            T[NO_USB]="[✗] Kein sicheres USB-Gerät gefunden."
+            T[SELECT_USB]="[→] Ziellaufwerk wählen:"
+            T[WARNING]="[!] WARNUNG: ALLE DATEN WERDEN GELÖSCHT:"
+            T[CONFIRM]="[?] Zur Bestätigung EXAKT eingeben"
             T[CONFIRM_WORD]="LOESCHEN"
             T[CANCEL]="[✗] Vorgang abgebrochen."
             T[UNSAFE]="[✗] Das Laufwerk ist kein sicheres Ziel. Vorgang gestoppt."
             T[STEP1]="[↻] GPT und FAT32 werden erstellt..."
             T[STEP2]="[↻] ISO und USB werden eingebunden..."
             T[STEP3]="[↻] Installationsdateien werden kopiert..."
-            T[SPLIT]="[↻] Grosses install.wim wird geteilt..."
+            T[SPLIT]="[↻] Großes install.wim wird geteilt..."
             T[COPY_WIM]="[↻] install.wim wird kopiert..."
             T[COPY_ESD]="[↻] install.esd wird kopiert..."
-            T[ESD_LARGE]="[✗] install.esd ist zu gross fuer FAT32."
-            T[MISSING]="[✗] ISO enthaelt weder install.wim noch install.esd."
+            T[ESD_LARGE]="[✗] install.esd ist zu groß für FAT32."
+            T[MISSING]="[✗] ISO enthält weder install.wim noch install.esd."
             T[SYNC]="[↻] Daten werden synchronisiert. USB nicht entfernen..."
-            T[DONE]="[✓] Fertig! USB ist fuer UEFI bereit."
+            T[DONE]="[✓] Fertig! USB ist für UEFI bereit."
             T[FAILED]="[✗] Vorgang fehlgeschlagen."
-            T[ROOT]="[!] Skript als root mit sudo ausfuehren."
+            T[ROOT]="[!] Skript als root mit sudo ausführen."
             T[DEPS]="[!] Werkzeug fehlt"
             T[INSTALL]="Installieren: parted dosfstools wimtools rsync util-linux"
-            T[CHOOSE]="[✗] Ungueltige Auswahl."
-            T[CLEANUP]="[↻] Temporäre Einhaengepunkte werden bereinigt..."
+            T[CHOOSE]="[✗] Ungültige Auswahl."
+            T[CLEANUP]="[↻] Temporäre Einhängepunkte werden bereinigt..."
+            T[HASHING]="[↻] SHA-256 der ISO wird berechnet..."
+            T[HASH_OK]="[✓] ISO-Hash stimmt mit dem erwarteten Wert überein."
+            T[HASH_NONE]="[!] Kein --sha256 angegeben. Vergleiche diesen Hash mit dem Wert des ISO-Anbieters."
+            T[HASH_BAD]="[✗] ISO-SHA-256 stimmt nicht mit --sha256 überein."
+            T[VERIFYING]="[↻] Kopierte Dateien werden überprüft..."
+            T[DRY_DONE]="[✓] Testlauf beendet. Es wurde nichts geschrieben."
+            T[LOCKED]="[✗] Linwin läuft bereits."
             ;;
         *)
             LANG_CODE="EN"
@@ -211,6 +247,13 @@ load_language() {
             T[INSTALL]="Install: parted dosfstools wimtools rsync util-linux"
             T[CHOOSE]="[✗] Invalid choice."
             T[CLEANUP]="[↻] Cleaning temporary mount points..."
+            T[HASHING]="[↻] Computing SHA-256 of the ISO..."
+            T[HASH_OK]="[✓] ISO hash matches the expected value."
+            T[HASH_NONE]="[!] No --sha256 given. Compare this hash with the one published by the ISO provider."
+            T[HASH_BAD]="[✗] ISO SHA-256 does not match --sha256."
+            T[VERIFYING]="[↻] Verifying copied files..."
+            T[DRY_DONE]="[✓] Dry run finished. Nothing was written."
+            T[LOCKED]="[✗] Linwin is already running in another process."
             ;;
     esac
 }
@@ -231,7 +274,7 @@ die() {
 
 # Print usage information and stop.
 usage() {
-    printf 'Usage: sudo %s [--sha256 HASH]\n' "$0" >&2
+    printf 'Usage: sudo %s [--dry-run] [--sha256 HASH]\n' "$0" >&2
     exit 2
 }
 
@@ -239,6 +282,10 @@ usage() {
 parse_args() {
     while (( $# > 0 )); do
         case "$1" in
+            --dry-run)
+                DRY_RUN=1
+                shift
+                ;;
             --sha256)
                 (( $# >= 2 )) || usage
                 EXPECTED_SHA256="${2,,}"
@@ -292,7 +339,7 @@ cleanup() {
 check_dependencies() {
     local cmd
 
-    for cmd in parted mkfs.vfat wimlib-imagex rsync wipefs \
+    for cmd in parted mkfs.vfat wimlib-imagex rsync wipefs flock \
         lsblk findmnt mount umount stat awk sed sort du \
         getent readlink realpath sha256sum cmp find mktemp cut date; do
 
@@ -301,20 +348,26 @@ check_dependencies() {
     done
 }
 
+# Wrapper so the block-device test can be replaced in the test suite.
+is_block() {
+    [[ -b "$1" ]]
+}
+
 # Reject uncertain root ancestry and active or complex target devices.
 is_safe_target() {
     local disk="$1" root_source ancestors inventory node kind mounts
-    [[ -b "$disk" ]] || return 1
+    is_block "$disk" || return 1
     [[ "$(lsblk -dnro TYPE "$disk")" == disk ]] || return 1
     [[ "$(lsblk -dnro RO "$disk")" == 0 ]] || return 1
     [[ "$(lsblk -dnro TRAN "$disk")" == usb ]] || return 1
-    root_source="$(findmnt -nro SOURCE /)" || return 1
-    [[ -b "$root_source" ]] || { printf 'Cannot verify root block device: %s\n' "$root_source" >&2; return 1; }
+    # -v: do not append the Btrfs subvolume, e.g. /dev/sda2[/@].
+    root_source="$(findmnt -nvro SOURCE /)" || return 1
+    is_block "$root_source" || { printf 'Cannot verify root block device: %s\n' "$root_source" >&2; return 1; }
     ancestors="$(lsblk -snrpo NAME,TYPE "$root_source")" || return 1
     [[ -n "$ancestors" ]] || return 1
     local physical=0
     while read -r node kind; do
-        [[ -b "$node" ]] || return 1
+        is_block "$node" || return 1
         [[ "$(readlink -f "$node")" != "$(readlink -f "$disk")" ]] || return 1
         if [[ "$kind" == disk ]]; then physical=1; fi
     done <<< "$ancestors"
@@ -323,13 +376,13 @@ is_safe_target() {
     [[ -n "$inventory" ]] || return 1
     while read -r node kind; do
         [[ "$kind" == disk || "$kind" == part ]] || return 1
-        [[ -b "$node" ]] || return 1
+        is_block "$node" || return 1
         mounts="$(lsblk -dnro MOUNTPOINTS "$node")" || return 1
         [[ -z "$mounts" ]] || { printf 'Mounted or active device: %s\n' "$node" >&2; return 1; }
         local sys holders
         sys="$(lsblk -dnro KNAME "$node")" || return 1
-        [[ -d "/sys/class/block/$sys/holders" ]] || return 1
-        holders="$(find "/sys/class/block/$sys/holders" -mindepth 1 -maxdepth 1 -print)" || return 1
+        [[ -d "$SYS_BLOCK/$sys/holders" ]] || return 1
+        holders="$(find "$SYS_BLOCK/$sys/holders" -mindepth 1 -maxdepth 1 -print)" || return 1
         [[ -z "$holders" ]] || { printf 'Active block device holders: %s\n' "$node" >&2; return 1; }
         local fs
         fs="$(lsblk -dnro FSTYPE "$node")" || return 1
@@ -418,19 +471,17 @@ select_iso() {
 verify_iso_hash() {
     local actual
 
-    printf '%s\n' "Computing SHA-256 of the ISO..."
+    printf '%s\n' "${T[HASHING]}"
     actual="$(sha256sum -- "$ISO_PATH" | awk '{print $1}')"
 
     printf 'ISO SHA-256: %s\n' "$actual"
     log "ISO $ISO_PATH sha256=$actual"
 
     if [[ -n "$EXPECTED_SHA256" ]]; then
-        [[ "$actual" == "$EXPECTED_SHA256" ]] ||
-            die "ISO SHA-256 does not match --sha256."
-        printf '%b%s%b\n' "$GREEN" "ISO hash matches the expected value." "$NC"
+        [[ "$actual" == "$EXPECTED_SHA256" ]] || die "${T[HASH_BAD]}"
+        printf '%b%s%b\n' "$GREEN" "${T[HASH_OK]}" "$NC"
     else
-        printf '%b%s%b\n' "$YELLOW" \
-            "No --sha256 given. Compare this hash with the one published by the ISO provider." "$NC"
+        printf '%b%s%b\n' "$YELLOW" "${T[HASH_NONE]}" "$NC"
     fi
 }
 
@@ -461,7 +512,7 @@ discover_usb() {
         if ! is_safe_target "$device"; then
             printf 'USB rejected: %s\n' "$device" >&2
             lsblk -o NAME,TYPE,RO,FSTYPE,MOUNTPOINTS "$device" >&2
-            printf 'Root source: %s\n' "$(findmnt -nro SOURCE /)" >&2
+            printf 'Root source: %s\n' "$(findmnt -nvro SOURCE /)" >&2
             continue
         fi
 
@@ -507,6 +558,12 @@ select_usb() {
         "$NC"
 
     lsblk -o NAME,SIZE,FSTYPE,LABEL,MODEL,SERIAL,TRAN,RM "$TARGET_DEV"
+
+    # A dry run never writes, so it needs no destructive confirmation.
+    if (( DRY_RUN )); then
+        log "Dry run: target $TARGET_DEV selected: $TARGET_ID"
+        return 0
+    fi
 
     # The device name is part of the phrase, so it cannot be confirmed blindly.
     expected="${T[CONFIRM_WORD]} ${TARGET_DEV##*/}"
@@ -558,14 +615,17 @@ prepare_usb() {
         mapfile -t partitions < <(
             lsblk -lnpo NAME,TYPE "$TARGET_DEV" | awk '$2 == "part" { print $1 }'
         )
-        if (( ${#partitions[@]} == 1 )) && [[ -b "${partitions[0]}" ]]; then
+        if (( ${#partitions[@]} == 1 )) && is_block "${partitions[0]}"; then
             partition="${partitions[0]}"
             break
         fi
         sleep 0.5
     done
 
-    [[ -b "$partition" ]] || die "Unable to locate the USB partition."
+    is_block "$partition" || die "Unable to locate the USB partition."
+
+    # A desktop automounter (udisks) may have mounted the new partition already.
+    umount "$partition" 2>/dev/null || true
 
     mkfs.vfat -F 32 -n WINLINUX "$partition" >/dev/null
 
@@ -655,7 +715,7 @@ verify_copy() {
     local usb_sources="$MNT_USB/sources"
     local differences
 
-    printf '%b%s%b\n' "$GREEN" "[↻] Verifying copied files..." "$NC"
+    printf '%b%s%b\n' "$GREEN" "${T[VERIFYING]}" "$NC"
 
     # Remount read-only and drop caches so the data comes from the device itself.
     sync
@@ -663,9 +723,11 @@ verify_copy() {
     { printf 3 >/proc/sys/vm/drop_caches; } 2>/dev/null || true
     mount -t vfat -o ro,nosuid,nodev,noexec "$PART_DEV" "$MNT_USB"
 
-    differences="$(rsync -rnc --itemize-changes \
+    # --delete also reports files that exist on the USB but not in the ISO.
+    differences="$(rsync -rnc --delete --itemize-changes \
         --exclude='/sources/install.wim' \
         --exclude='/sources/install.esd' \
+        --exclude='/sources/install*.swm' \
         "$MNT_ISO/" "$MNT_USB/")"
 
     if [[ -n "$differences" ]]; then
@@ -727,7 +789,11 @@ main() {
     load_language
     check_dependencies
 
-    log "Linwin $APP_VERSION started"
+    # Only one instance may touch disks at a time.
+    exec 9>"$LOCK_FILE"
+    flock -n 9 || die "${T[LOCKED]}"
+
+    log "Linwin $APP_VERSION started (dry_run=$DRY_RUN)"
 
     printf '\n%b%s%b\n' "$CYAN" "${T[TITLE]}" "$NC"
     printf '%s\n' "${T[SEARCH_ISO]}"
@@ -746,6 +812,13 @@ main() {
     mount -t udf,iso9660 -o loop,ro,nosuid,nodev,noexec "$ISO_PATH" "$MNT_ISO"
 
     validate_iso
+
+    if (( DRY_RUN )); then
+        log "Dry run finished for $TARGET_DEV, nothing written"
+        printf '\n%b%s%b\n' "$GREEN$BOLD" "${T[DRY_DONE]}" "$NC"
+        return 0
+    fi
+
     prepare_usb
     mount_devices
     copy_installation
@@ -760,18 +833,26 @@ main() {
     printf '\n%b%s%b\n' "$GREEN$BOLD" "${T[DONE]}" "$NC"
 }
 
-# Read-only diagnostics are available without root privileges.
-case "${1:-}" in
-    --version) printf '%s\n' "$APP_VERSION"; exit 0 ;;
-    --diagnostics)
-        [[ $# -eq 1 ]] || exit 2
-        helper_dir="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
-        if [[ "$helper_dir" == /usr/bin ]]; then
-            helper_dir=/usr/share/linwin
-        fi
-        exec perl "$helper_dir/scripts/diagnostics.pl"
-        ;;
-esac
+# Entry point. When the file is sourced (tests), only the functions are loaded.
+entry() {
+    # Read-only diagnostics are available without root privileges.
+    case "${1:-}" in
+        --version) printf '%s\n' "$APP_VERSION"; exit 0 ;;
+        --diagnostics)
+            [[ $# -eq 1 ]] || exit 2
+            local helper_dir
+            helper_dir="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+            if [[ "$helper_dir" == /usr/bin ]]; then
+                helper_dir=/usr/share/linwin
+            fi
+            exec perl "$helper_dir/scripts/diagnostics.pl"
+            ;;
+    esac
 
-parse_args "$@"
-main
+    parse_args "$@"
+    main
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    entry "$@"
+fi
