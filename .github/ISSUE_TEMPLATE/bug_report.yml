@@ -1,0 +1,17 @@
+name: Bug report
+description: Report a reproducible problem
+body:
+  - type: input
+    attributes:
+      label: LinWIN version
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Problem and reproduction
+      description: Use an isolated test environment and omit private identifiers.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected behavior and sanitized logs

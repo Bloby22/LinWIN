@@ -1,0 +1,196 @@
+
+name: Linwin Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+  pull_request:
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Linwin Packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      APP_NAME: linwin
+      APP_VERSION: "1.5.0"
+      APP_ARCH: amd64
+
+    steps:
+      # Download repository source files.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Install build dependencies.
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bash \
+            shellcheck \
+            perl \
+            dpkg-dev \
+            fakeroot \
+            tar \
+            gzip
+
+      # Validate project structure.
+      - name: Validate project files
+        run: |
+          test -f linwin.sh
+          test -f README.md
+          test -f LICENSE
+
+      # Validate Bash syntax.
+      - name: Check Bash syntax
+        run: bash -n linwin.sh
+
+      # Perform static code analysis.
+      - name: Run ShellCheck
+        run: shellcheck --severity=warning linwin.sh
+
+      - name: Run Perl unit tests
+        run: prove -Ilib/perl tests/perl/*.t
+
+      # Create build directories.
+      - name: Prepare build environment
+        run: |
+          mkdir -p artifacts
+          mkdir -p build/deb/DEBIAN
+          mkdir -p build/deb/usr/bin
+          mkdir -p build/deb/usr/share/doc/linwin
+          mkdir -p "build/linwin-${APP_VERSION}"
+
+      - name: Build and test Rust TUI
+        run: |
+          cargo test --manifest-path tui/Cargo.toml
+          cargo build --manifest-path tui/Cargo.toml --release
+          tui/target/release/linwin-tui --version
+
+      # Prepare Debian package files.
+      - name: Prepare Debian package
+        run: |
+          install -m 755 linwin.sh \
+            build/deb/usr/bin/linwin
+
+          install -m 755 tui/target/release/linwin-tui build/deb/usr/bin/linwin-tui
+          mkdir -p build/deb/usr/share/linwin
+          cp -a lib scripts build/deb/usr/share/linwin/
+
+          install -m 644 README.md \
+            build/deb/usr/share/doc/linwin/README.md
+
+          install -m 644 LICENSE \
+            build/deb/usr/share/doc/linwin/copyright
+
+      # Generate Debian package metadata.
+      - name: Generate Debian control file
+        run: |
+          cat > build/deb/DEBIAN/control <<EOF
+          Package: ${APP_NAME}
+          Version: ${APP_VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: ${APP_ARCH}
+          Maintainer: Michal <michal@bloby.fun>
+          Depends: perl, bash (>= 4.4), parted, dosfstools, wimtools, rsync, util-linux, mount
+          Homepage: https://github.com/Bloby22/LinWIN
+          Description: Windows installation USB creator for Linux
+           Linwin is a multilingual command-line utility for creating
+           Windows installation USB media using GPT and FAT32.
+           It supports automatic splitting of large WIM images.
+          EOF
+
+          chmod 644 build/deb/DEBIAN/control
+
+      # Build Debian package.
+      - name: Build DEB package
+        run: |
+          dpkg-deb --root-owner-group --build \
+            build/deb \
+            "artifacts/${APP_NAME}_${APP_VERSION}_${APP_ARCH}.deb"
+
+      # Inspect Debian package metadata and contents.
+      - name: Validate DEB package
+        run: |
+          dpkg-deb --info artifacts/*.deb
+          dpkg-deb --contents artifacts/*.deb
+
+      # Prepare portable distribution.
+      - name: Prepare portable package
+        run: |
+          DIST="build/linwin-${APP_VERSION}"
+
+          cp -a lib scripts "$DIST/"
+          install -m 755 linwin.sh "$DIST/linwin.sh"
+          install -m 755 tui/target/release/linwin-tui "$DIST/linwin-tui"
+          install -m 644 README.md "$DIST/README.md"
+          install -m 644 LICENSE "$DIST/LICENSE"
+
+      # Build compressed portable archive.
+      - name: Build TAR.GZ package
+        run: |
+          tar -czf "artifacts/${APP_NAME}-${APP_VERSION}.tar.gz" \
+            -C build "linwin-${APP_VERSION}"
+
+      # Validate portable archive.
+      - name: Validate TAR.GZ package
+        run: |
+          tar -tzf artifacts/*.tar.gz
+
+      # Generate SHA-256 checksums.
+      - name: Generate checksums
+        run: |
+          cd artifacts
+          sha256sum *.deb *.tar.gz > SHA256SUMS
+
+      # Verify package integrity.
+      - name: Verify checksums
+        run: |
+          cd artifacts
+          sha256sum -c SHA256SUMS
+
+      # Upload all generated packages.
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: linwin-${{ env.APP_VERSION }}
+          path: |
+            artifacts/*.deb
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS
+          retention-days: 30
+          if-no-files-found: error
+
+      # Generate build summary.
+      - name: Build summary
+        run: |
+          {
+            echo "## Linwin Build"
+            echo ""
+            echo "- Version: $APP_VERSION"
+            echo "- Architecture: $APP_ARCH"
+            echo "- Bash syntax: Passed"
+            echo "- ShellCheck: Passed"
+            echo "- DEB package: Built"
+            echo "- TAR.GZ package: Built"
+            echo "- SHA-256 checksums: Verified"
+            echo ""
+            echo "### Generated packages"
+            echo '```'
+            ls -lh artifacts/
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

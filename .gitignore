@@ -1,0 +1,27 @@
+# Build output
+/build/
+/artifacts/
+/dist/
+
+# Generated packages and checksums
+*.deb
+*.tar.gz
+/SHA256SUMS
+
+# Local disk images
+*.iso
+*.img
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
+
+# Local editor settings
+/.idea/
+/.vscode/
+
+# Operating system metadata
+.DS_Store
+Thumbs.db
