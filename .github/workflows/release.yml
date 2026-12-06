@@ -94,19 +94,12 @@ jobs:
           mkdir -p build/deb/usr/share/doc/linwin
           mkdir -p "build/linwin-${APP_VERSION}"
 
-      - name: Build and test Rust TUI
-        run: |
-          cargo test --manifest-path tui/Cargo.toml
-          cargo build --manifest-path tui/Cargo.toml --release
-          tui/target/release/linwin-tui --version
-
       # Prepare Debian package.
       - name: Prepare Debian package
         run: |
           install -m 755 linwin.sh \
             build/deb/usr/bin/linwin
 
-          install -m 755 tui/target/release/linwin-tui build/deb/usr/bin/linwin-tui
           mkdir -p build/deb/usr/share/linwin
           cp -a lib scripts build/deb/usr/share/linwin/
 
@@ -156,7 +149,6 @@ jobs:
 
           cp -a lib scripts "$DIST/"
           install -m 755 linwin.sh "$DIST/linwin.sh"
-          install -m 755 tui/target/release/linwin-tui "$DIST/linwin-tui"
           install -m 644 README.md "$DIST/README.md"
           install -m 644 LICENSE "$DIST/LICENSE"
 
