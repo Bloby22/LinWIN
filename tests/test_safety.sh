@@ -9,7 +9,7 @@ require() {
     }
 }
 require 'is_safe_target()'
-require 'findmnt -nro SOURCE /'
+require 'findmnt -nvro SOURCE /'
 require 'lsblk -snrpo NAME,TYPE'
 require '(( physical == 1 )) || return 1'
 require 'MOUNTPOINTS'
