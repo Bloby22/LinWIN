@@ -1,6 +1,6 @@
 # Usage
 
-LinWIN is an interactive Windows installation media creator. Version 1.6.1 is intended for isolated testing, not production disks.
+LinWIN is an interactive Windows installation media creator. Version 1.5.3 is intended for isolated testing, not production disks.
 
 ## Interface
 

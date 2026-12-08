@@ -19,7 +19,7 @@ The release packages were generated, but comprehensive runtime safety and hardwa
 - Added project documentation.
 - See [Roadmap](ROADMAP.md) for proposed improvements.
 
-## 1.6.1
+## 1.5.3
 
 - `--help`, `--version` and `--diagnostics` now work in any argument position; `--help` prints full usage.
 - `clear` no longer aborts the run when TERM is unset or clear is missing.

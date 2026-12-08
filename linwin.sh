@@ -8,7 +8,7 @@
 #
 # License: MIT
 # Copyright (c) 2026 Michal
-# Version: 1.6.1
+# Version: 1.5.3
 #
 # Usage: sudo ./linwin.sh [--dry-run] [--sha256 HASH] [--help] [--version] [--diagnostics]
 #   --dry-run       Run every check and stop before anything is written.
@@ -26,7 +26,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 umask 077
 
 readonly APP_NAME="Linwin"
-readonly APP_VERSION="1.6.1"
+readonly APP_VERSION="1.5.3"
 readonly LOG_FILE="/var/log/linwin.log"
 readonly LOCK_FILE="/run/lock/linwin.lock"
 readonly MIN_DISK_BYTES=$((8 * 1024 * 1024 * 1024))
