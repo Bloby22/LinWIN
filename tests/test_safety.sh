@@ -9,6 +9,8 @@ require() {
     }
 }
 require 'is_safe_target()'
+require 'findmnt -nvro FSTYPE /'
+require '[[ "$root_fstype" != btrfs ]]'
 require 'findmnt -nvro SOURCE /'
 require 'lsblk -snrpo NAME,TYPE'
 require '(( physical == 1 )) || return 1'
