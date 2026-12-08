@@ -4,19 +4,27 @@
 
 LinWIN performs privileged, destructive disk operations. Use only an isolated VM with disposable virtual storage. A successful CI build is not evidence that disk selection or formatting is safe.
 
-## Current safeguards
+## Current safeguards in the code
 
-- Checks for a writable block device of disk type.
-- Requires USB transport or the removable flag.
-- Attempts to identify and exclude the root filesystem's disk.
-- Attempts to reject mounted filesystems.
-- Displays disk information and requires typed confirmation.
-- Rechecks the selected target before disk preparation.
+- Requires a writable block device whose type is `disk` and whose transport is reported as USB.
+- Attempts to identify the root filesystem's backing disk through `findmnt` and `lsblk`; uncertain or non-block root sources are rejected.
+- Conservatively rejects all target selection when the root filesystem is Btrfs. A single Btrfs device path cannot prove that all devices in a multi-device filesystem are protected.
+- Checks target and partition mount points, active block-device holders, and several filesystem signatures, including swap, LVM, Linux RAID, LUKS, ZFS and bcache.
+- Displays device information and requires an exact typed confirmation before destructive work.
+- Rechecks eligibility and a disk fingerprint immediately before partition-table changes.
+- Checks the ISO structure and basic target capacity before formatting. `--dry-run` stops before target USB formatting or copying.
 
-## Known gaps
+These checks reduce risk; they do not prove that a device is safe.
 
-Root-device discovery can fail open and does not reliably cover complex storage topologies. Mount checks may miss failures or additional mount points. Swap, RAID, LVM, encrypted volumes and active device holders are not comprehensively protected. Device identity is not locked across selection and formatting. ISO content and capacity are not fully validated before erasure. Cleanup failures can be ignored, and temporary directories can be leaked.
+## Known limitations
 
-## Release policy
+- Device transport and storage topology reporting vary across Linux systems and hardware. USB bridges may report incomplete or misleading identity information.
+- The disk fingerprint (size, serial, WWN and model) is not a cryptographic or globally unique identity.
+- Complex storage stacks and unusual mount/swap configurations need more integration testing. Do not assume every RAID, LVM, encryption or multi-device arrangement is recognized.
+- ISO validation is structural; it does not prove that the image is authentic or bootable. Use `--sha256` with a hash obtained from a trusted publisher.
+- The current media layout is GPT/FAT32 for UEFI only. Legacy BIOS support and broad hardware compatibility are not verified.
+- Static tests and CI do not exercise destructive operations against real block devices.
 
-Keep releases experimental or draft until these issues are addressed and regression tests pass. Do not treat any device displayed by the interface as guaranteed safe.
+## Testing policy
+
+Use only an isolated virtual machine with disposable virtual disks for integration testing. Never test destructive paths against a host disk or valuable USB drive. Keep releases experimental until disk-safety regression tests and boot tests have been completed and reviewed.
