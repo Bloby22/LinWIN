@@ -1,7 +1,6 @@
-
 # Linwin
 
-![Version](https://img.shields.io/badge/version-1.0-blue)
+![Version](https://img.shields.io/badge/version-1.6.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Linux-orange)
 ![Language](https://img.shields.io/badge/language-Bash-lightgrey)
@@ -23,12 +22,21 @@ require a graphical interface.
 - Automatic Windows ISO discovery
 - Manual ISO selection
 - USB device detection
-- Basic device safety checks
-- Destructive operation confirmation
+- Device safety checks (root ancestry, mounts, holders, swap, LVM, RAID and LUKS)
+- Destructive operation confirmation (type the confirmation word and device name)
 - GPT partition table support
 - FAT32 filesystem support
 - UEFI boot support
-- Automatic splitting of large WIM files
+- Automatic splitting of large `install.wim` files (over 4,294,967,295 bytes, into 3800 MiB parts)
+- `install.esd` support; oversized ESD files are rejected
+- SHA-256 ISO verification with `--sha256`
+- Verified ISO copy, stored in `/var/tmp` when possible, with a free-space check before copying
+- Copy verification after writing
+- `--dry-run` mode: run every check and stop before anything is written
+- `--diagnostics` mode: read-only JSON device inventory, no root needed
+- `--help` and `--version`
+- Single-instance lock
+- Audit log in `/var/log/linwin.log`
 - Temporary file and mount cleanup
 - Debian installation packages
 - Portable compressed archives
@@ -71,15 +79,16 @@ Compatibility has not yet been fully tested.
 ## Requirements
 
 - Bash 4.4 or newer
-- Root privileges
+- Root privileges (except `--diagnostics`)
 - Windows ISO image
-- USB flash drive
+- USB flash drive, at least 8 GB and larger than the ISO plus 272 MB
 - parted
 - dosfstools
-- wimlib
+- wimlib (`wimtools` on Debian/Ubuntu)
 - rsync
 - util-linux
 - mount
+- perl (for `--diagnostics`)
 
 ## Installation
 
@@ -89,14 +98,14 @@ Download the DEB package when available from
 [GitHub Releases](https://github.com/Bloby22/LinWIN/releases).
 
 ```bash
-sudo apt install ./linwin_1.0_all.deb
+sudo apt install ./linwin_1.6.1_amd64.deb
 ```
 
 ### Portable TAR.GZ package
 
 ```bash
-tar -xzf linwin-1.0.tar.gz
-cd linwin-1.0
+tar -xzf linwin-1.6.1.tar.gz
+cd linwin-1.6.1
 ```
 
 ### Install dependencies
@@ -105,19 +114,19 @@ Debian, Ubuntu and Linux Mint:
 
 ```bash
 sudo apt update
-sudo apt install bash parted dosfstools wimtools rsync util-linux mount
+sudo apt install bash parted dosfstools wimtools rsync util-linux mount perl
 ```
 
 Arch Linux:
 
 ```bash
-sudo pacman -S --needed bash parted dosfstools wimlib rsync util-linux
+sudo pacman -S --needed bash parted dosfstools wimlib rsync util-linux perl
 ```
 
 Fedora:
 
 ```bash
-sudo dnf install bash parted dosfstools wimlib-utils rsync util-linux
+sudo dnf install bash parted dosfstools wimlib-utils rsync util-linux perl
 ```
 
 ### From source
@@ -130,8 +139,7 @@ chmod +x linwin.sh
 
 ## Usage
 
-Once safety testing is complete, the installed
-utility can be launched with:
+The installed utility can be launched with:
 
 ```bash
 sudo linwin
@@ -147,6 +155,23 @@ Linwin provides an interactive interface for
 language selection, ISO selection, USB device
 selection and installation media creation.
 
+### Command-line options
+
+```bash
+sudo linwin [--dry-run] [--sha256 HASH]
+sudo linwin --help
+sudo linwin --version
+linwin.sh --diagnostics
+```
+
+- `--dry-run` — run every check and stop before anything is written.
+- `--sha256 HASH` — abort unless the ISO has exactly this SHA-256.
+- `--help` — print usage and exit.
+- `--version` — print the version and exit.
+- `--diagnostics` — print a read-only JSON device inventory; no root needed.
+
+`LINWIN_MAX_GIB` sets the largest USB disk offered as a target (default 128).
+
 ## Safety Warning
 
 > [!WARNING]
@@ -155,7 +180,8 @@ selection and installation media creation.
 
 Linwin is currently under development.
 
-Existing safety checks do not guarantee complete
+ISO contents are validated before disk preparation,
+but existing safety checks do not guarantee complete
 protection against accidental data loss.
 
 Do not use Linwin on devices containing important
@@ -170,6 +196,7 @@ The build workflow performs:
 
 - Bash syntax validation
 - ShellCheck static analysis
+- Perl unit tests
 - Debian package creation
 - TAR.GZ archive creation
 - Package integrity verification
@@ -180,17 +207,24 @@ The build workflow performs:
 
 | File | Description |
 |------|-------------|
-| linwin_1.0_all.deb | Debian installation package |
-| linwin-1.0.tar.gz | Portable Linux distribution |
+| linwin_1.6.1_amd64.deb | Debian installation package |
+| linwin-1.6.1.tar.gz | Portable Linux distribution |
 | SHA256SUMS | Package integrity checksums |
 
 The build workflow does not format physical disks
 or execute destructive USB operations.
 
+## Testing
+
+```bash
+make check   # bash -n and ShellCheck on linwin.sh
+make test    # check plus the static test suite, --version and --diagnostics
+```
+
 ## Releases
 
 New release builds are triggered by Git tags
-such as `v1.0` or `v1.1`.
+such as `v1.6.1`.
 
 Release packages are automatically generated
 and uploaded to GitHub Releases as drafts.
@@ -200,6 +234,17 @@ and uploaded to GitHub Releases as drafts.
 ```bash
 sha256sum -c SHA256SUMS
 ```
+
+## Documentation
+
+- [Installation](docs/INSTALLATION.md)
+- [Usage](docs/USAGE.md)
+- [Safety](docs/SAFETY.md)
+- [Building](docs/BUILDING.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Contributing](docs/CONTRIBUTING.md)
+- [Changelog](docs/CHANGELOG.md)
+- [Roadmap](docs/ROADMAP.md)
 
 ## Uninstallation
 
