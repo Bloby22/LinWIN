@@ -26,13 +26,19 @@ jobs:
 
     env:
       APP_NAME: linwin
-      APP_VERSION: "1.5.0"
       APP_ARCH: amd64
 
     steps:
       # Download repository source files.
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      # Derive the package version from the application source.
+      - name: Read application version
+        run: |
+          APP_VERSION="$(sed -n 's/^readonly APP_VERSION="\([0-9][0-9.]*\)"$/\1/p' linwin.sh)"
+          [[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
 
       # Install build dependencies.
       - name: Install dependencies
