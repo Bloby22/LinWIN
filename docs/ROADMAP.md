@@ -1,34 +1,32 @@
 # Roadmap
 
-The following items are proposals, not implemented guarantees or scheduled commitments.
+This roadmap distinguishes implemented checks from work that still needs validation. It is not a release schedule.
 
-## Safety priorities
+## Safety and reliability
 
-- Fail closed when system disk discovery fails.
-- Protect active mounts, swap, RAID, LVM, encryption and device holders.
-- Bind target identity across selection and destructive operations.
-- Validate ISO contents and required capacity before disk preparation.
-- Add a non-destructive dry-run mode and process locking.
-- Make partition discovery and cleanup reliable.
+- [x] Require a writable USB-transport disk device.
+- [x] Fail closed when root filesystem discovery is uncertain.
+- [x] Conservatively reject target selection on Btrfs root filesystems.
+- [x] Check reported mount points, active device holders and selected filesystem signatures.
+- [x] Recheck target eligibility and disk fingerprint before formatting.
+- [x] Validate required ISO structure and basic target capacity before formatting.
+- [ ] Add runtime regression tests using disposable virtual block devices.
+- [ ] Improve protection and test coverage for unusual RAID, LVM, encryption, swap and multi-device storage layouts.
+- [ ] Test device identity behavior with USB bridges that omit serial or WWN data.
+- [ ] Make cleanup failures visible and verify temporary-file cleanup under interruption.
 
 ## Quality and distribution
 
-- Add automated regression tests using disposable virtual storage.
-- Verify UEFI boot compatibility in QEMU and on supported hardware.
-- Improve localization and error reporting.
-- Expand packaging and documentation after safety validation.
+- [x] Add a non-destructive target dry-run path.
+- [x] Add single-instance process locking.
+- [x] Build DEB and portable TAR.GZ packages with SHA-256 checksums.
+- [x] Derive build package version from the application source.
+- [ ] Verify UEFI boot compatibility in QEMU and on supported hardware.
+- [ ] Expand automated localization and error-path tests.
+- [ ] Review documentation after each behavior change.
 
-## LinWIN 1.2.0 — Disk Safety Update
+## Compatibility
 
-Status: planned; implementation and verification pending.
-
-- [ ] Fail-closed system disk protection
-- [ ] USB identity verification and revalidation
-- [ ] LVM, RAID, LUKS, swap and device holder protection
-- [ ] ISO content validation before formatting
-- [ ] USB capacity validation
-- [ ] Non-destructive dry-run mode
-- [ ] Process locking
-- [ ] Reliable partition discovery and cleanup
-- [ ] Automated integration tests with disposable virtual disks
-- [ ] Verify all safety checks before publishing an experimental release
+- GPT/FAT32 with UEFI is the current supported design target.
+- Legacy BIOS and NTFS/UEFI:NTFS support are not implemented.
+- Hardware compatibility is not yet comprehensively verified.
