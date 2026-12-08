@@ -22,7 +22,8 @@ require a graphical interface.
 - Automatic Windows ISO discovery
 - Manual ISO selection
 - USB device detection
-- Device safety checks (root ancestry, mounts, holders, swap, LVM, RAID and LUKS)
+- Device safety checks (root ancestry, mounts, holders and selected storage signatures)
+- Conservative refusal to select target disks when the root filesystem is Btrfs
 - Destructive operation confirmation (type the confirmation word and device name)
 - GPT partition table support
 - FAT32 filesystem support
@@ -32,7 +33,7 @@ require a graphical interface.
 - SHA-256 ISO verification with `--sha256`
 - Verified ISO copy, stored in `/var/tmp` when possible, with a free-space check before copying
 - Copy verification after writing
-- `--dry-run` mode: run every check and stop before anything is written
+- `--dry-run` mode: check the ISO and target, then stop before formatting or copying to the target USB
 - `--diagnostics` mode: read-only JSON device inventory, no root needed
 - `--help` and `--version`
 - Single-instance lock
@@ -164,7 +165,7 @@ sudo linwin --version
 linwin.sh --diagnostics
 ```
 
-- `--dry-run` — run every check and stop before anything is written.
+- `--dry-run` — run ISO and target checks, then stop before formatting or copying to the target USB. Temporary ISO copies, mount directories and log entries may still be created.
 - `--sha256 HASH` — abort unless the ISO has exactly this SHA-256.
 - `--help` — print usage and exit.
 - `--version` — print the version and exit.
@@ -180,9 +181,10 @@ linwin.sh --diagnostics
 
 Linwin is currently under development.
 
-ISO contents are validated before disk preparation,
-but existing safety checks do not guarantee complete
-protection against accidental data loss.
+ISO contents are structurally validated before disk preparation,
+but safety checks do not guarantee complete protection against
+accidental data loss. Btrfs root filesystems are conservatively
+rejected because all backing devices cannot be verified from one source path.
 
 Do not use Linwin on devices containing important
 data. Destructive operations must be verified
