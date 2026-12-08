@@ -8,11 +8,12 @@
 #
 # License: MIT
 # Copyright (c) 2026 Michal
-# Version: 1.6.0
+# Version: 1.6.1
 #
-# Usage: sudo ./linwin.sh [--dry-run] [--sha256 HASH]
+# Usage: sudo ./linwin.sh [--dry-run] [--sha256 HASH] [--help] [--version] [--diagnostics]
 #   --dry-run       Run every check and stop before anything is written.
 #   --sha256 HASH   Abort unless the ISO has exactly this SHA-256.
+#   --help          Print usage and exit.
 #   --version       Print the version and exit.
 #   --diagnostics   Read-only device inventory (no root needed).
 #   LINWIN_MAX_GIB  Largest USB disk offered as a target (default 128).
@@ -25,11 +26,13 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 umask 077
 
 readonly APP_NAME="Linwin"
-readonly APP_VERSION="1.6.0"
+readonly APP_VERSION="1.6.1"
 readonly LOG_FILE="/var/log/linwin.log"
 readonly LOCK_FILE="/run/lock/linwin.lock"
 readonly MIN_DISK_BYTES=$((8 * 1024 * 1024 * 1024))
 readonly MARGIN_BYTES=$((272 * 1024 * 1024))
+# FAT32 cannot store a file of 4 GiB or more (max file size is 4 GiB - 1).
+readonly FAT32_MAX_BYTES=$((4294967295))
 
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
@@ -273,14 +276,35 @@ die() {
     exit 1
 }
 
+# Print usage information.
+print_usage() {
+    printf 'Usage: sudo %s [--dry-run] [--sha256 HASH] [--help] [--version] [--diagnostics]\n' "$0"
+    printf '  --dry-run       Run every check and stop before anything is written.\n'
+    printf '  --sha256 HASH   Abort unless the ISO has exactly this SHA-256.\n'
+    printf '  --help          Print usage and exit.\n'
+    printf '  --version       Print the version and exit.\n'
+    printf '  --diagnostics   Read-only device inventory (no root needed).\n'
+}
+
 # Print usage information and stop.
 usage() {
-    printf 'Usage: sudo %s [--dry-run] [--sha256 HASH]\n' "$0" >&2
+    print_usage >&2
     exit 2
+}
+
+# Run the read-only diagnostics helper and never return.
+run_diagnostics() {
+    local helper_dir
+    helper_dir="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+    if [[ "$helper_dir" == /usr/bin ]]; then
+        helper_dir=/usr/share/linwin
+    fi
+    exec perl "$helper_dir/scripts/diagnostics.pl"
 }
 
 # Parse command line options.
 parse_args() {
+    local total_args=$#
     while (( $# > 0 )); do
         case "$1" in
             --dry-run)
@@ -294,8 +318,21 @@ parse_args() {
                 ;;
             --sha256=*)
                 EXPECTED_SHA256="${1#*=}"
+                [[ -n "$EXPECTED_SHA256" ]] || usage
                 EXPECTED_SHA256="${EXPECTED_SHA256,,}"
                 shift
+                ;;
+            --help|-h)
+                print_usage
+                exit 0
+                ;;
+            --version)
+                printf '%s\n' "$APP_VERSION"
+                exit 0
+                ;;
+            --diagnostics)
+                (( total_args == 1 )) || usage
+                run_diagnostics
                 ;;
             *)
                 usage
@@ -345,7 +382,7 @@ check_dependencies() {
     local cmd
 
     for cmd in parted mkfs.vfat wimlib-imagex rsync wipefs flock \
-        lsblk findmnt mount umount stat awk sed sort du \
+        lsblk findmnt mount umount stat awk sed sort du df tail tr \
         getent readlink realpath sha256sum cmp find mktemp cut date \
         cp chmod rm; do
 
@@ -473,11 +510,33 @@ select_iso() {
     ISO_BYTES="$(stat -c%s -- "$ISO_PATH")"
 }
 
+# Choose a disk-backed directory for the verified ISO copy.
+# /tmp is often tmpfs (RAM), so a multi-gigabyte ISO can fill it.
+# Prefer /var/tmp, fall back to /tmp when it is missing, read-only,
+# or too small for the ISO.
+verified_copy_dir() {
+    local dir available
+    for dir in /var/tmp /tmp; do
+        [[ -d "$dir" && -w "$dir" ]] || continue
+        available="$(df --output=avail -B1 -- "$dir" 2>/dev/null | tail -n 1 | tr -d '[:space:]')"
+        [[ "$available" =~ ^[0-9]+$ ]] || continue
+        if (( available >= ISO_BYTES )); then
+            printf '%s\n' "$dir"
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Show the ISO SHA-256 and compare it with --sha256 when it was given.
 verify_iso_hash() {
     local actual source_path="$ISO_PATH"
+    local verified_dir
 
-    VERIFIED_ISO_PATH="$(mktemp /tmp/linwin_iso_verified.XXXXXX)" ||
+    verified_dir="$(verified_copy_dir)" ||
+        die "Not enough free space for a verified ISO copy (need $ISO_BYTES bytes)."
+
+    VERIFIED_ISO_PATH="$(mktemp "$verified_dir/linwin_iso_verified.XXXXXX")" ||
         die "Unable to create a private verified copy of the ISO."
     chmod 0600 -- "$VERIFIED_ISO_PATH" ||
         die "Unable to secure the private verified ISO copy."
@@ -656,7 +715,7 @@ validate_iso() {
         die "${T[MISSING]}"
 
     if [[ -f "$esd" ]] &&
-       (( $(stat -c%s "$esd") > 4000000000 )); then
+       (( $(stat -c%s "$esd") > FAT32_MAX_BYTES )); then
         die "${T[ESD_LARGE]}"
     fi
 
@@ -667,7 +726,7 @@ validate_iso() {
         die "ISO contains symbolic links."
     fi
 
-    if [[ -n "$(find "$MNT_ISO" -type f -size +4000000000c \
+    if [[ -n "$(find "$MNT_ISO" -type f -size "+${FAT32_MAX_BYTES}c" \
             ! -path "$wim" -print -quit)" ]]; then
         die "ISO contains unsupported large files."
     fi
@@ -690,7 +749,7 @@ copy_installation() {
         die "${T[MISSING]}"
 
     if [[ -f "$esd" ]] &&
-       (( $(stat -c%s "$esd") > 4000000000 )); then
+       (( $(stat -c%s "$esd") > FAT32_MAX_BYTES )); then
         die "${T[ESD_LARGE]}"
     fi
 
@@ -704,7 +763,7 @@ copy_installation() {
     if [[ -f "$wim" ]]; then
         wim_size="$(stat -c%s "$wim")"
 
-        if (( wim_size > 4000000000 )); then
+        if (( wim_size > FAT32_MAX_BYTES )); then
             printf '%s\n' "${T[SPLIT]}"
 
             wimlib-imagex split \
@@ -778,7 +837,7 @@ main() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    clear
+    clear 2>/dev/null || true  # Never fail the run just for clearing the screen.
 
     printf '%b%s%b\n' "$CYAN$BOLD" \
         "◆ $APP_NAME v$APP_VERSION" "$NC"
@@ -850,20 +909,8 @@ main() {
 
 # Entry point. When the file is sourced (tests), only the functions are loaded.
 entry() {
-    # Read-only diagnostics are available without root privileges.
-    case "${1:-}" in
-        --version) printf '%s\n' "$APP_VERSION"; exit 0 ;;
-        --diagnostics)
-            [[ $# -eq 1 ]] || exit 2
-            local helper_dir
-            helper_dir="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
-            if [[ "$helper_dir" == /usr/bin ]]; then
-                helper_dir=/usr/share/linwin
-            fi
-            exec perl "$helper_dir/scripts/diagnostics.pl"
-            ;;
-    esac
-
+    # parse_args handles --help, --version and --diagnostics (in any
+    # position) and exits before main() runs.
     parse_args "$@"
     main
 }

@@ -18,3 +18,10 @@ The release packages were generated, but comprehensive runtime safety and hardwa
 
 - Added project documentation.
 - See [Roadmap](ROADMAP.md) for proposed improvements.
+
+## 1.6.1
+
+- `--help`, `--version` and `--diagnostics` now work in any argument position; `--help` prints full usage.
+- `clear` no longer aborts the run when TERM is unset or clear is missing.
+- Use the real FAT32 maximum file size (4,294,967,295 bytes) instead of 4,000,000,000.
+- Store the verified ISO copy in /var/tmp when possible instead of /tmp (often tmpfs), with a free-space check before copying.
