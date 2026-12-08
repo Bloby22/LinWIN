@@ -16,8 +16,12 @@ The release packages were generated, but comprehensive runtime safety and hardwa
 
 ## Unreleased
 
-- Added project documentation.
-- See [Roadmap](ROADMAP.md) for proposed improvements.
+- Reject target selection when the root filesystem is Btrfs because all backing devices cannot be verified from one source path.
+- Align the minimum target size with decimal 8 GB.
+- Clarify that dry-run does not format or copy to the target USB, but may create temporary files and logs.
+- Derive CI package versions from the application source.
+- Update safety, installation, usage and roadmap documentation to match the current implementation.
+- See [Roadmap](ROADMAP.md) for remaining validation work.
 
 ## 1.5.3
 
