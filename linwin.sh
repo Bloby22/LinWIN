@@ -11,7 +11,7 @@
 # Version: 1.5.3
 #
 # Usage: sudo ./linwin.sh [--dry-run] [--sha256 HASH] [--help] [--version] [--diagnostics]
-#   --dry-run       Run every check and stop before anything is written.
+#   --dry-run       Run checks and stop before changing the target USB; temporary files/logs may be created.
 #   --sha256 HASH   Abort unless the ISO has exactly this SHA-256.
 #   --help          Print usage and exit.
 #   --version       Print the version and exit.
@@ -29,7 +29,7 @@ readonly APP_NAME="Linwin"
 readonly APP_VERSION="1.5.3"
 readonly LOG_FILE="/var/log/linwin.log"
 readonly LOCK_FILE="/run/lock/linwin.lock"
-readonly MIN_DISK_BYTES=$((8 * 1024 * 1024 * 1024))
+readonly MIN_DISK_BYTES=8000000000
 readonly MARGIN_BYTES=$((272 * 1024 * 1024))
 # FAT32 cannot store a file of 4 GiB or more (max file size is 4 GiB - 1).
 readonly FAT32_MAX_BYTES=$((4294967295))
@@ -99,7 +99,7 @@ load_language() {
             T[HASH_NONE]="[!] Nebylo zadáno --sha256. Porovnej tento hash s hodnotou od poskytovatele ISO."
             T[HASH_BAD]="[✗] SHA-256 ISO neodpovídá hodnotě z --sha256."
             T[VERIFYING]="[↻] Ověřuji zkopírované soubory..."
-            T[DRY_DONE]="[✓] Zkušební běh dokončen. Nic nebylo zapsáno."
+            T[DRY_DONE]="[✓] Zkušební běh dokončen. Cílové USB nebylo změněno."
             T[LOCKED]="[✗] Linwin už běží v jiném procesu."
             ;;
         SK)
@@ -138,7 +138,7 @@ load_language() {
             T[HASH_NONE]="[!] Nebolo zadané --sha256. Porovnaj tento hash s hodnotou od poskytovateľa ISO."
             T[HASH_BAD]="[✗] SHA-256 ISO nezodpovedá hodnote z --sha256."
             T[VERIFYING]="[↻] Overujem skopírované súbory..."
-            T[DRY_DONE]="[✓] Skúšobný beh dokončený. Nič sa nezapísalo."
+            T[DRY_DONE]="[✓] Skúšobný beh dokončený. Cieľové USB sa nezmenilo."
             T[LOCKED]="[✗] Linwin už beží v inom procese."
             ;;
         PL)
@@ -177,7 +177,7 @@ load_language() {
             T[HASH_NONE]="[!] Nie podano --sha256. Porównaj ten skrót z wartością od dostawcy ISO."
             T[HASH_BAD]="[✗] SHA-256 ISO nie zgadza się z --sha256."
             T[VERIFYING]="[↻] Weryfikacja skopiowanych plików..."
-            T[DRY_DONE]="[✓] Test zakończony. Nic nie zostało zapisane."
+            T[DRY_DONE]="[✓] Test zakończony. Docelowy nośnik USB nie został zmieniony."
             T[LOCKED]="[✗] Linwin jest już uruchomiony."
             ;;
         DE)
@@ -216,7 +216,7 @@ load_language() {
             T[HASH_NONE]="[!] Kein --sha256 angegeben. Vergleiche diesen Hash mit dem Wert des ISO-Anbieters."
             T[HASH_BAD]="[✗] ISO-SHA-256 stimmt nicht mit --sha256 überein."
             T[VERIFYING]="[↻] Kopierte Dateien werden überprüft..."
-            T[DRY_DONE]="[✓] Testlauf beendet. Es wurde nichts geschrieben."
+            T[DRY_DONE]="[✓] Testlauf beendet. Das Ziel-USB wurde nicht verändert."
             T[LOCKED]="[✗] Linwin läuft bereits."
             ;;
         *)
@@ -256,7 +256,7 @@ load_language() {
             T[HASH_NONE]="[!] No --sha256 given. Compare this hash with the one published by the ISO provider."
             T[HASH_BAD]="[✗] ISO SHA-256 does not match --sha256."
             T[VERIFYING]="[↻] Verifying copied files..."
-            T[DRY_DONE]="[✓] Dry run finished. Nothing was written."
+            T[DRY_DONE]="[✓] Dry run finished. The target USB was not changed."
             T[LOCKED]="[✗] Linwin is already running in another process."
             ;;
     esac
@@ -279,7 +279,7 @@ die() {
 # Print usage information.
 print_usage() {
     printf 'Usage: sudo %s [--dry-run] [--sha256 HASH] [--help] [--version] [--diagnostics]\n' "$0"
-    printf '  --dry-run       Run every check and stop before anything is written.\n'
+    printf '  --dry-run       Run checks and stop before changing the target USB; temporary files/logs may be created.\n'
     printf '  --sha256 HASH   Abort unless the ISO has exactly this SHA-256.\n'
     printf '  --help          Print usage and exit.\n'
     printf '  --version       Print the version and exit.\n'
@@ -398,11 +398,14 @@ is_block() {
 
 # Reject uncertain root ancestry and active or complex target devices.
 is_safe_target() {
-    local disk="$1" root_source ancestors inventory node kind mounts
+    local disk="$1" root_source root_fstype ancestors inventory node kind mounts
     is_block "$disk" || return 1
     [[ "$(lsblk -dnro TYPE "$disk")" == disk ]] || return 1
     [[ "$(lsblk -dnro RO "$disk")" == 0 ]] || return 1
     [[ "$(lsblk -dnro TRAN "$disk")" == usb ]] || return 1
+    # A single Btrfs source path cannot prove that all backing devices are protected.
+    root_fstype="$(findmnt -nvro FSTYPE /)" || return 1
+    [[ "$root_fstype" != btrfs ]] || { printf 'Btrfs root filesystem: refusing disk selection because all backing devices cannot be verified.\n' >&2; return 1; }
     # -v: do not append the Btrfs subvolume, e.g. /dev/sda2[/@].
     root_source="$(findmnt -nvro SOURCE /)" || return 1
     is_block "$root_source" || { printf 'Cannot verify root block device: %s\n' "$root_source" >&2; return 1; }
@@ -888,7 +891,7 @@ main() {
     validate_iso
 
     if (( DRY_RUN )); then
-        log "Dry run finished for $TARGET_DEV, nothing written"
+        log "Dry run completed for $TARGET_DEV; target USB was not changed"
         printf '\n%b%s%b\n' "$GREEN$BOLD" "${T[DRY_DONE]}" "$NC"
         return 0
     fi
