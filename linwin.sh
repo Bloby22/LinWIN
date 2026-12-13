@@ -842,10 +842,19 @@ main() {
 
     clear 2>/dev/null || true  # Never fail the run just for clearing the screen.
 
+    printf '%b%s%b\n' "$GREEN$BOLD" \
+        "🎄 ================================= 🎄" "$NC"
+    printf '%b%s%b\n' "$RED$BOLD" \
+        "          🎅 $APP_NAME v$APP_VERSION 🎅" "$NC"
     printf '%b%s%b\n' "$CYAN$BOLD" \
-        "◆ $APP_NAME v$APP_VERSION" "$NC"
+        "       ❄️  CHRISTMAS EDITION  ❄️" "$NC"
+    printf '%b%s%b\n' "$YELLOW" \
+        "     🎁 Windows Installation USB Creator 🎁" "$NC"
+    printf '%b%s%b\n' "$GREEN$BOLD" \
+        "🎄 ================================= 🎄" "$NC"
+    printf '\\n'
 
-    printf '%s\n' \
+    printf '%s\\n' \
         "1) Čeština (CZ)" \
         "2) English (EN)" \
         "3) Polski (PL)" \
