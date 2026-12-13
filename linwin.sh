@@ -479,10 +479,10 @@ download_iso() {
     chmod 0700 -- "$DOWNLOAD_DIR" ||
         die "Unable to secure the download directory."
 
-    printf '%s\\n' "${T[DOWNLOADING]}"
-    if ! curl --fail --location --show-error --progress-bar \\
-        --connect-timeout 20 --max-time 0 --retry 2 --retry-delay 2 \\
-        --max-redirs 10 --proto '=https' --proto-redir '=https' --tlsv1.2 \\
+    printf '%s\n' "${T[DOWNLOADING]}"
+    if ! curl --fail --location --show-error --progress-bar \
+        --connect-timeout 20 --max-time 0 --retry 2 --retry-delay 2 \
+        --max-redirs 10 --proto '=https' --proto-redir '=https' --tlsv1.2 \
         --output "$DOWNLOADED_ISO_PATH" -- "$url"; then
         rm -rf -- "$DOWNLOAD_DIR"
         DOWNLOAD_DIR=""
@@ -495,7 +495,7 @@ download_iso() {
 
     ISO_PATH="$DOWNLOADED_ISO_PATH"
     ISO_BYTES="$(stat -c%s -- "$ISO_PATH")"
-    printf 'Downloaded ISO size: %s bytes\\n' "$ISO_BYTES"
+    printf 'Downloaded ISO size: %s bytes\n' "$ISO_BYTES"
 }
 
 # Ask the user to select a local ISO or download one from an HTTPS URL.
@@ -512,11 +512,11 @@ select_iso() {
 
     local -a iso_list=()
 
-    for directory in \\
-        "$home_dir/Downloads" \\
-        "$home_dir/Stažené" \\
-        "$home_dir/Stiahnuté" \\
-        "$home_dir/Pobrane" \\
+    for directory in \
+        "$home_dir/Downloads" \
+        "$home_dir/Stažené" \
+        "$home_dir/Stiahnuté" \
+        "$home_dir/Pobrane" \
         "$home_dir/Heruntergeladen"; do
 
         [[ -d "$directory" ]] || continue
@@ -529,21 +529,21 @@ select_iso() {
     done
 
     if (( ${#iso_list[@]} > 0 )); then
-        printf '%b%s%b\\n' "$CYAN" "${T[SELECT_ISO]}" "$NC"
+        printf '%b%s%b\n' "$CYAN" "${T[SELECT_ISO]}" "$NC"
 
         local i
         for i in "${!iso_list[@]}"; do
-            printf '%d) %s (%s)\\n' \\
-                "$((i + 1))" \\
-                "${iso_list[$i]}" \\
+            printf '%d) %s (%s)\n' \
+                "$((i + 1))" \
+                "${iso_list[$i]}" \
                 "$(du -h "${iso_list[$i]}" | cut -f1)"
         done
     else
-        printf '%b%s%b\\n' "$CYAN" "${T[NO_ISO]}" "$NC"
+        printf '%b%s%b\n' "$CYAN" "${T[NO_ISO]}" "$NC"
     fi
 
-    printf '0) %s\\n' "${T[MANUAL_ISO]}"
-    printf 'D) %s\\n' "${T[DOWNLOAD_ISO]}"
+    printf '0) %s\n' "${T[MANUAL_ISO]}"
+    printf 'D) %s\n' "${T[DOWNLOAD_ISO]}"
     read -r -p "> " choice
 
     case "${choice,,}" in
@@ -565,10 +565,10 @@ select_iso() {
             ;;
     esac
 
-    ISO_PATH="${ISO_PATH%\\"}"
-    ISO_PATH="${ISO_PATH#\\"}"
-    ISO_PATH="${ISO_PATH%\\'}"
-    ISO_PATH="${ISO_PATH#\\'}"
+    ISO_PATH="${ISO_PATH%\"}"
+    ISO_PATH="${ISO_PATH#\"}"
+    ISO_PATH="${ISO_PATH%\'}"
+    ISO_PATH="${ISO_PATH#\'}"
 
     ISO_PATH="$(realpath -e -- "$ISO_PATH" 2>/dev/null)" ||
         die "${T[BAD_ISO]}"
