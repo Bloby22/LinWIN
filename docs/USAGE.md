@@ -1,10 +1,10 @@
 # Usage
 
-LinWIN 1.5.3 is an interactive Windows installation media creator. It is experimental and intended for isolated testing, not production disks.
+LinWIN 1.6.0 is an interactive Windows installation media creator. It is experimental and intended for isolated testing, not production disks.
 
 ## Interface
 
-The interface offers Czech, English, Polish, German and Slovak. It searches common localized download directories for ISO files and accepts a custom path. It then displays eligible USB-transport disks with available model, size and serial information and requests explicit confirmation.
+The interface offers Czech, English, Polish, German and Slovak. It searches common localized download directories for ISO files and accepts a custom path, or downloads an ISO from an HTTPS URL. URL downloads require `curl`; redirects are restricted to HTTPS. It then displays eligible USB-transport disks with available model, size and serial information and requests explicit confirmation.
 
 ## Media format
 
