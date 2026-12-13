@@ -528,39 +528,46 @@ select_iso() {
         )
     done
 
-    if (( ${#iso_list[@]} > 0 )); then
-        printf '%b%s%b\n' "$CYAN" "${T[SELECT_ISO]}" "$NC"
+    local manual_choice download_choice
+    manual_choice=$(( \${#iso_list[@]} + 1 ))
+    download_choice=$(( \${#iso_list[@]} + 2 ))
+
+    if (( \${#iso_list[@]} > 0 )); then
+        printf '%b%s%b\n' "$CYAN" "\${T[SELECT_ISO]}" "$NC"
 
         local i
-        for i in "${!iso_list[@]}"; do
+        for i in "\${!iso_list[@]}"; do
             printf '%d) %s (%s)\n' \
                 "$((i + 1))" \
-                "${iso_list[$i]}" \
-                "$(du -h "${iso_list[$i]}" | cut -f1)"
+                "\${iso_list[$i]}" \
+                "$(du -h "\${iso_list[$i]}" | cut -f1)"
         done
     else
-        printf '%b%s%b\n' "$CYAN" "${T[NO_ISO]}" "$NC"
+        printf '%b%s%b\n' "$CYAN" "\${T[NO_ISO]}" "$NC"
     fi
 
-    printf '0) %s\n' "${T[MANUAL_ISO]}"
-    printf 'D) %s\n' "${T[DOWNLOAD_ISO]}"
+    printf '%d) %s\n' "$manual_choice" "\${T[MANUAL_ISO]}"
+    printf '%d) %s\n' "$download_choice" "\${T[DOWNLOAD_ISO]}"
     read -r -p "> " choice
 
-    case "${choice,,}" in
+    case "\${choice,,}" in
         d)
-            read -r -e -p "${T[ISO_URL]} " url
+            read -r -e -p "\${T[ISO_URL]} " url
             download_iso "$url"
             return 0
             ;;
-        0)
-            read -r -e -p "${T[NO_ISO]} " ISO_PATH
-            ;;
         *)
-            if [[ "$choice" =~ ^[0-9]+$ ]] &&
-               (( choice >= 1 && choice <= ${#iso_list[@]} )); then
-                ISO_PATH="${iso_list[$((choice - 1))]}"
+            if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice == download_choice )); then
+                read -r -e -p "\${T[ISO_URL]} " url
+                download_iso "$url"
+                return 0
+            elif [[ "$choice" =~ ^[0-9]+$ ]] && (( choice == manual_choice )); then
+                read -r -e -p "\${T[NO_ISO]} " ISO_PATH
+            elif [[ "$choice" =~ ^[0-9]+$ ]] &&
+                 (( choice >= 1 && choice <= \${#iso_list[@]} )); then
+                ISO_PATH="\${iso_list[$((choice - 1))]}"
             else
-                die "${T[CHOOSE]}"
+                die "\${T[CHOOSE]}"
             fi
             ;;
     esac
@@ -922,9 +929,9 @@ main() {
         "     🎁 Windows Installation USB Creator 🎁" "$NC"
     printf '%b%s%b\n' "$GREEN$BOLD" \
         "🎄 ================================= 🎄" "$NC"
-    printf '\\n'
+    printf '\n'
 
-    printf '%s\\n' \
+    printf '%s\n' \
         "1) Čeština (CZ)" \
         "2) English (EN)" \
         "3) Polski (PL)" \
