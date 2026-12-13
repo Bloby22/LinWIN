@@ -23,6 +23,13 @@ The release packages were generated, but comprehensive runtime safety and hardwa
 - Update safety, installation, usage and roadmap documentation to match the current implementation.
 - See [Roadmap](ROADMAP.md) for remaining validation work.
 
+## 1.6.0
+
+- Add interactive ISO download from HTTPS URLs using curl; redirects are restricted to HTTPS.
+- Store downloads in a private temporary directory and clean them up on exit.
+- Reuse the private downloaded ISO for SHA-256 verification without making a second full-size copy.
+- Add localized URL-download prompts in all five supported languages.
+
 ## 1.5.3
 
 - `--help`, `--version` and `--diagnostics` now work in any argument position; `--help` prints full usage.
