@@ -8,7 +8,7 @@
 #
 # License: MIT
 # Copyright (c) 2026 Michal
-# Version: 1.5.3
+# Version: 1.6.0
 #
 # Usage: sudo ./linwin.sh [--dry-run] [--sha256 HASH] [--help] [--version] [--diagnostics]
 #   --dry-run       Run checks and stop before changing the target USB; temporary files/logs may be created.
@@ -26,7 +26,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 umask 077
 
 readonly APP_NAME="Linwin"
-readonly APP_VERSION="1.5.3"
+readonly APP_VERSION="1.6.0"
 readonly LOG_FILE="/var/log/linwin.log"
 readonly LOCK_FILE="/run/lock/linwin.lock"
 readonly MIN_DISK_BYTES=8000000000
@@ -52,6 +52,8 @@ PART_DEV=""
 MNT_ISO=""
 MNT_USB=""
 VERIFIED_ISO_PATH=""
+DOWNLOAD_DIR=""
+DOWNLOADED_ISO_PATH=""
 MAX_DISK_BYTES=0
 USB_LIST=()
 # Not readonly on purpose: the test suite points it at a fake sysfs tree.
@@ -69,6 +71,9 @@ load_language() {
             T[NO_ISO]="[?] Zadej cestu k ISO souboru:"
             T[SELECT_ISO]="[?] Vyber ISO soubor:"
             T[MANUAL_ISO]="Vlastní cesta"
+            T[DOWNLOAD_ISO]="Stáhnout ISO z URL"
+            T[ISO_URL]="Zadej HTTPS URL ISO souboru:"
+            T[DOWNLOADING]="[↻] Stahuji ISO soubor..."
             T[BAD_ISO]="[✗] ISO soubor neexistuje nebo není čitelný."
             T[SEARCH_USB]="[↻] Hledám USB disky..."
             T[NO_USB]="[✗] Nebylo nalezeno bezpečné USB zařízení."
@@ -108,6 +113,9 @@ load_language() {
             T[NO_ISO]="[?] Zadaj cestu k ISO súboru:"
             T[SELECT_ISO]="[?] Vyber ISO súbor:"
             T[MANUAL_ISO]="Vlastná cesta"
+            T[DOWNLOAD_ISO]="Stiahnuť ISO z URL"
+            T[ISO_URL]="Zadaj HTTPS URL súboru ISO:"
+            T[DOWNLOADING]="[↻] Sťahujem ISO súbor..."
             T[BAD_ISO]="[✗] ISO súbor neexistuje alebo sa nedá čítať."
             T[SEARCH_USB]="[↻] Hľadám USB disky..."
             T[NO_USB]="[✗] Nenašlo sa bezpečné USB zariadenie."
@@ -147,6 +155,9 @@ load_language() {
             T[NO_ISO]="[?] Podaj ścieżkę do pliku ISO:"
             T[SELECT_ISO]="[?] Wybierz plik ISO:"
             T[MANUAL_ISO]="Własna ścieżka"
+            T[DOWNLOAD_ISO]="Pobierz ISO z adresu URL"
+            T[ISO_URL]="Podaj adres URL HTTPS pliku ISO:"
+            T[DOWNLOADING]="[↻] Pobieranie pliku ISO..."
             T[BAD_ISO]="[✗] Plik ISO nie istnieje lub jest nieczytelny."
             T[SEARCH_USB]="[↻] Wyszukiwanie dysków USB..."
             T[NO_USB]="[✗] Nie znaleziono bezpiecznego urządzenia USB."
@@ -186,6 +197,9 @@ load_language() {
             T[NO_ISO]="[?] ISO-Dateipfad eingeben:"
             T[SELECT_ISO]="[?] ISO-Datei wählen:"
             T[MANUAL_ISO]="Eigener Pfad"
+            T[DOWNLOAD_ISO]="ISO von URL herunterladen"
+            T[ISO_URL]="HTTPS-URL der ISO-Datei eingeben:"
+            T[DOWNLOADING]="[↻] ISO-Datei wird heruntergeladen..."
             T[BAD_ISO]="[✗] ISO-Datei existiert nicht oder ist nicht lesbar."
             T[SEARCH_USB]="[↻] Suche USB-Laufwerke..."
             T[NO_USB]="[✗] Kein sicheres USB-Gerät gefunden."
@@ -226,6 +240,9 @@ load_language() {
             T[NO_ISO]="[?] Enter ISO file path:"
             T[SELECT_ISO]="[?] Select ISO file:"
             T[MANUAL_ISO]="Custom path"
+            T[DOWNLOAD_ISO]="Download ISO from URL"
+            T[ISO_URL]="Enter the HTTPS URL of the ISO file:"
+            T[DOWNLOADING]="[↻] Downloading ISO file..."
             T[BAD_ISO]="[✗] ISO file does not exist or is unreadable."
             T[SEARCH_USB]="[↻] Searching for USB drives..."
             T[NO_USB]="[✗] No safe USB device found."
@@ -358,6 +375,10 @@ cleanup() {
         rm -f -- "$VERIFIED_ISO_PATH" 2>/dev/null || true
     fi
 
+    if [[ -n "$DOWNLOAD_DIR" ]]; then
+        rm -rf -- "$DOWNLOAD_DIR" 2>/dev/null || true
+    fi
+
     if [[ -n "$MNT_ISO" ]]; then
         umount "$MNT_ISO" 2>/dev/null || true
         rmdir "$MNT_ISO" 2>/dev/null || true
@@ -442,12 +463,48 @@ disk_fingerprint() {
     lsblk -dnbro SIZE,SERIAL,WWN,MODEL "$1"
 }
 
-# Ask the user to select an ISO image.
+# Download an ISO into a private temporary directory.
+download_iso() {
+    local url="$1"
+
+    [[ "$url" =~ ^https://[^[:space:]]+$ ]] ||
+        die "Only HTTPS ISO URLs are accepted."
+
+    command -v curl >/dev/null 2>&1 ||
+        die "curl is required to download an ISO. Install curl and try again."
+
+    DOWNLOAD_DIR="$(mktemp -d /var/tmp/linwin_download.XXXXXX)" ||
+        die "Unable to create a private download directory."
+    DOWNLOADED_ISO_PATH="$DOWNLOAD_DIR/windows.iso"
+    chmod 0700 -- "$DOWNLOAD_DIR" ||
+        die "Unable to secure the download directory."
+
+    printf '%s\\n' "${T[DOWNLOADING]}"
+    if ! curl --fail --location --show-error --progress-bar \\
+        --connect-timeout 20 --max-time 0 --retry 2 --retry-delay 2 \\
+        --max-redirs 10 --proto '=https' --proto-redir '=https' --tlsv1.2 \\
+        --output "$DOWNLOADED_ISO_PATH" -- "$url"; then
+        rm -rf -- "$DOWNLOAD_DIR"
+        DOWNLOAD_DIR=""
+        DOWNLOADED_ISO_PATH=""
+        die "ISO download failed."
+    fi
+
+    [[ -s "$DOWNLOADED_ISO_PATH" ]] ||
+        die "Downloaded ISO file is empty."
+
+    ISO_PATH="$DOWNLOADED_ISO_PATH"
+    ISO_BYTES="$(stat -c%s -- "$ISO_PATH")"
+    printf 'Downloaded ISO size: %s bytes\\n' "$ISO_BYTES"
+}
+
+# Ask the user to select a local ISO or download one from an HTTPS URL.
 select_iso() {
     local home_dir="$HOME"
     local directory
     local file
     local choice
+    local url
 
     if [[ -n "${SUDO_USER:-}" ]]; then
         home_dir="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
@@ -455,11 +512,11 @@ select_iso() {
 
     local -a iso_list=()
 
-    for directory in \
-        "$home_dir/Downloads" \
-        "$home_dir/Stažené" \
-        "$home_dir/Stiahnuté" \
-        "$home_dir/Pobrane" \
+    for directory in \\
+        "$home_dir/Downloads" \\
+        "$home_dir/Stažené" \\
+        "$home_dir/Stiahnuté" \\
+        "$home_dir/Pobrane" \\
         "$home_dir/Heruntergeladen"; do
 
         [[ -d "$directory" ]] || continue
@@ -471,38 +528,47 @@ select_iso() {
         )
     done
 
-    if (( ${#iso_list[@]} == 0 )); then
-        read -r -e -p "${T[NO_ISO]} " ISO_PATH
-    else
-        printf '%b%s%b\n' "$CYAN" "${T[SELECT_ISO]}" "$NC"
+    if (( ${#iso_list[@]} > 0 )); then
+        printf '%b%s%b\\n' "$CYAN" "${T[SELECT_ISO]}" "$NC"
 
         local i
-
         for i in "${!iso_list[@]}"; do
-            printf '%d) %s (%s)\n' \
-                "$((i + 1))" \
-                "${iso_list[$i]}" \
+            printf '%d) %s (%s)\\n' \\
+                "$((i + 1))" \\
+                "${iso_list[$i]}" \\
                 "$(du -h "${iso_list[$i]}" | cut -f1)"
         done
-
-        printf '0) %s\n' "${T[MANUAL_ISO]}"
-
-        read -r -p "> " choice
-
-        if [[ "$choice" == "0" ]]; then
-            read -r -e -p "${T[NO_ISO]} " ISO_PATH
-        elif [[ "$choice" =~ ^[0-9]+$ ]] &&
-             (( choice >= 1 && choice <= ${#iso_list[@]} )); then
-            ISO_PATH="${iso_list[$((choice - 1))]}"
-        else
-            die "${T[CHOOSE]}"
-        fi
+    else
+        printf '%b%s%b\\n' "$CYAN" "${T[NO_ISO]}" "$NC"
     fi
 
-    ISO_PATH="${ISO_PATH%\"}"
-    ISO_PATH="${ISO_PATH#\"}"
-    ISO_PATH="${ISO_PATH%\'}"
-    ISO_PATH="${ISO_PATH#\'}"
+    printf '0) %s\\n' "${T[MANUAL_ISO]}"
+    printf 'D) %s\\n' "${T[DOWNLOAD_ISO]}"
+    read -r -p "> " choice
+
+    case "${choice,,}" in
+        d)
+            read -r -e -p "${T[ISO_URL]} " url
+            download_iso "$url"
+            return 0
+            ;;
+        0)
+            read -r -e -p "${T[NO_ISO]} " ISO_PATH
+            ;;
+        *)
+            if [[ "$choice" =~ ^[0-9]+$ ]] &&
+               (( choice >= 1 && choice <= ${#iso_list[@]} )); then
+                ISO_PATH="${iso_list[$((choice - 1))]}"
+            else
+                die "${T[CHOOSE]}"
+            fi
+            ;;
+    esac
+
+    ISO_PATH="${ISO_PATH%\\"}"
+    ISO_PATH="${ISO_PATH#\\"}"
+    ISO_PATH="${ISO_PATH%\\'}"
+    ISO_PATH="${ISO_PATH#\\'}"
 
     ISO_PATH="$(realpath -e -- "$ISO_PATH" 2>/dev/null)" ||
         die "${T[BAD_ISO]}"
@@ -536,16 +602,20 @@ verify_iso_hash() {
     local actual source_path="$ISO_PATH"
     local verified_dir
 
-    verified_dir="$(verified_copy_dir)" ||
-        die "Not enough free space for a verified ISO copy (need $ISO_BYTES bytes)."
+    if [[ -z "$DOWNLOAD_DIR" ]]; then
+        verified_dir="$(verified_copy_dir)" ||
+            die "Not enough free space for a verified ISO copy (need $ISO_BYTES bytes)."
+    fi
 
-    VERIFIED_ISO_PATH="$(mktemp "$verified_dir/linwin_iso_verified.XXXXXX")" ||
-        die "Unable to create a private verified copy of the ISO."
-    chmod 0600 -- "$VERIFIED_ISO_PATH" ||
-        die "Unable to secure the private verified ISO copy."
-    cp -- "$source_path" "$VERIFIED_ISO_PATH" ||
-        die "Unable to create a private verified copy of the ISO."
-    ISO_PATH="$VERIFIED_ISO_PATH"
+    if [[ -z "$DOWNLOAD_DIR" ]]; then
+        VERIFIED_ISO_PATH="$(mktemp "$verified_dir/linwin_iso_verified.XXXXXX")" ||
+            die "Unable to create a private verified copy of the ISO."
+        chmod 0600 -- "$VERIFIED_ISO_PATH" ||
+            die "Unable to secure the private verified ISO copy."
+        cp -- "$source_path" "$VERIFIED_ISO_PATH" ||
+            die "Unable to create a private verified copy of the ISO."
+        ISO_PATH="$VERIFIED_ISO_PATH"
+    fi
     ISO_BYTES="$(stat -c%s -- "$ISO_PATH")"
 
     printf '%s\n' "${T[HASHING]}"
