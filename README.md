@@ -1,6 +1,6 @@
 # Linwin
 
-![Version](https://img.shields.io/badge/version-1.5.3-blue)
+![Version](https://img.shields.io/badge/version-1.6.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Linux-orange)
 ![Language](https://img.shields.io/badge/language-Bash-lightgrey)
@@ -21,6 +21,7 @@ require a graphical interface.
 - Interactive command-line interface
 - Automatic Windows ISO discovery
 - Manual ISO selection
+- Download Windows ISO directly from an HTTPS URL (requires `curl`)
 - USB device detection
 - Device safety checks (root ancestry, mounts, holders and selected storage signatures)
 - Conservative refusal to select target disks when the root filesystem is Btrfs
@@ -99,14 +100,14 @@ Download the DEB package when available from
 [GitHub Releases](https://github.com/Bloby22/LinWIN/releases).
 
 ```bash
-sudo apt install ./linwin_1.5.3_amd64.deb
+sudo apt install ./linwin_1.6.0_amd64.deb
 ```
 
 ### Portable TAR.GZ package
 
 ```bash
-tar -xzf linwin-1.5.3.tar.gz
-cd linwin-1.5.3
+tar -xzf linwin-1.6.0.tar.gz
+cd linwin-1.6.0
 ```
 
 ### Install dependencies
@@ -209,8 +210,8 @@ The build workflow performs:
 
 | File | Description |
 |------|-------------|
-| linwin_1.5.3_amd64.deb | Debian installation package |
-| linwin-1.5.3.tar.gz | Portable Linux distribution |
+| linwin_1.6.0_amd64.deb | Debian installation package |
+| linwin-1.6.0.tar.gz | Portable Linux distribution |
 | SHA256SUMS | Package integrity checksums |
 
 The build workflow does not format physical disks
@@ -226,7 +227,7 @@ make test    # check plus the static test suite, --version and --diagnostics
 ## Releases
 
 New release builds are triggered by Git tags
-such as `v1.5.3`.
+such as `v1.6.0`.
 
 Release packages are automatically generated
 and uploaded to GitHub Releases as drafts.
